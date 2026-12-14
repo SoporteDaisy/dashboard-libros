@@ -1,5 +1,5 @@
-import hmac
 from datetime import datetime
+import hmac
 from io import BytesIO
 import pandas as pd
 import plotly.graph_objects as go
@@ -78,9 +78,15 @@ def verificar_acceso() -> bool:
             unsafe_allow_html=True,
         )
         with st.form("form_login", clear_on_submit=False):
-            usuario = st.text_input("Usuario", placeholder="Ej. jonnathan").strip().lower()
-            clave = st.text_input("Contraseña", type="password", placeholder="••••••••")
-            entrar = st.form_submit_button("Ingresar al panel", use_container_width=True)
+            usuario = (
+                st.text_input("Usuario", placeholder="Ej. usuario1").strip().lower()
+            )
+            clave = st.text_input(
+                "Contraseña", type="password", placeholder="••••••••"
+            )
+            entrar = st.form_submit_button(
+                "Ingresar al panel", use_container_width=True
+            )
 
             if entrar:
                 usuarios_norm = {
@@ -92,7 +98,9 @@ def verificar_acceso() -> bool:
                 ):
                     st.session_state["autenticado"] = True
                     st.session_state["usuario_actual"] = usuario
-                    st.session_state["perfil_actual"] = obtener_perfil_usuario(usuario)
+                    st.session_state["perfil_actual"] = obtener_perfil_usuario(
+                        usuario
+                    )
                     st.rerun()
                 else:
                     st.error("❌ Usuario o contraseña incorrectos.")
@@ -227,6 +235,14 @@ def obtener_columna_libro(df: pd.DataFrame) -> str | None:
     return "LIBRO" if "LIBRO" in df.columns else None
 
 
+def extraer_libros_fila(valor: str) -> list[str]:
+    """Separa múltiples libros por coma sin crear categorías combinadas."""
+    if pd.isna(valor):
+        return ["SIN ESPECIFICAR"]
+    partes = [p.strip().upper() for p in str(valor).split(",") if p.strip()]
+    return partes if partes else ["SIN ESPECIFICAR"]
+
+
 @st.cache_data(ttl=60, show_spinner="Sincronizando con Google Sheets...")
 def cargar_datos():
     df = pd.read_csv(URL_CSV, dtype=str)
@@ -234,15 +250,9 @@ def cargar_datos():
 
     col_libro = obtener_columna_libro(df)
     if col_libro:
-        df["_libro_norm"] = (
-            df[col_libro]
-            .fillna("")
-            .str.strip()
-            .str.upper()
-            .replace("", "SIN ESPECIFICAR")
-        )
+        df["_libros_lista"] = df[col_libro].apply(extraer_libros_fila)
     else:
-        df["_libro_norm"] = "SIN ESPECIFICAR"
+        df["_libros_lista"] = [["SIN ESPECIFICAR"]] * len(df)
 
     fechas_compra = (
         df["Fecha De Compra"].apply(parsear_fecha)
@@ -278,7 +288,11 @@ def generar_excel(
             for idx, col in enumerate(frame.columns, start=1):
                 max_len = max(
                     [len(str(col))]
-                    + [len(str(v)) for v in frame[col].head(200).tolist() if pd.notna(v)]
+                    + [
+                        len(str(v))
+                        for v in frame[col].head(200).tolist()
+                        if pd.notna(v)
+                    ]
                 )
                 letra_col = ws.cell(row=1, column=idx).column_letter
                 ws.column_dimensions[letra_col].width = min(max(max_len + 4, 12), 45)
@@ -324,8 +338,16 @@ if st.sidebar.button("🔄 Actualizar datos", use_container_width=True):
 st.sidebar.markdown("---")
 
 libros_base = ["HISTORY", "BIOLOGY"]
-otros_libros = sorted([x for x in df["_libro_norm"].unique() if x not in libros_base])
+todos_los_libros = {
+    lib
+    for lista in df["_libros_lista"]
+    for lib in lista
+    if lib != "SIN ESPECIFICAR"
+}
+otros_libros = sorted([x for x in todos_los_libros if x not in libros_base])
 opciones_libros = libros_base + otros_libros
+if any("SIN ESPECIFICAR" in lista for lista in df["_libros_lista"]):
+    opciones_libros.append("SIN ESPECIFICAR")
 
 libros_sel = st.sidebar.multiselect(
     "Filtrar por libro",
@@ -368,7 +390,9 @@ busqueda = (
 # --- Aplicar filtros ---
 mascara = pd.Series([True] * len(df), index=df.index)
 if libros_sel:
-    mascara &= df["_libro_norm"].isin(libros_sel)
+    mascara &= df["_libros_lista"].apply(
+        lambda lista: any(lib in libros_sel for lib in lista)
+    )
 if usar_fechas and fecha_ini and fecha_fin:
     mascara &= (
         df["_fecha"].notna()
@@ -377,7 +401,7 @@ if usar_fechas and fecha_ini and fecha_fin:
     )
 
 df_filtrado = df[mascara].copy()
-tabla_limpia = df_filtrado.drop(columns=["_libro_norm", "_fecha"], errors="ignore")
+tabla_limpia = df_filtrado.drop(columns=["_libros_lista", "_fecha"], errors="ignore")
 
 if busqueda:
     coincide_texto = tabla_limpia.apply(
@@ -398,19 +422,36 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# --- Tarjetas KPI ---
-total_reg = len(df_filtrado)
-cant_history = int((df_filtrado["_libro_norm"] == "HISTORY").sum())
-cant_biology = int((df_filtrado["_libro_norm"] == "BIOLOGY").sum())
-cant_otros = max(total_reg - cant_history - cant_biology, 0)
+# --- Conteo individual por libro ---
+serie_libros_individuales = pd.Series(
+    [lib for lista in df_filtrado["_libros_lista"] for lib in lista],
+    dtype="str",
+)
 
-pct_h = f"{cant_history / total_reg * 100:.1f}% del total" if total_reg > 0 else "0.0% del total"
-pct_b = f"{cant_biology / total_reg * 100:.1f}% del total" if total_reg > 0 else "0.0% del total"
+total_unidades_libros = len(serie_libros_individuales)
+cant_history = int((serie_libros_individuales == "HISTORY").sum())
+cant_biology = int((serie_libros_individuales == "BIOLOGY").sum())
+cant_otros = int(
+    serie_libros_individuales[
+        ~serie_libros_individuales.isin(["HISTORY", "BIOLOGY"])
+    ].count()
+)
+
+pct_h = (
+    f"{cant_history / total_unidades_libros * 100:.1f}% de unidades"
+    if total_unidades_libros > 0
+    else "0.0% de unidades"
+)
+pct_b = (
+    f"{cant_biology / total_unidades_libros * 100:.1f}% de unidades"
+    if total_unidades_libros > 0
+    else "0.0% de unidades"
+)
 
 k1, k2, k3, k4 = st.columns(4)
 with k1:
     st.markdown(
-        f'<div class="kpi-card"><div class="kpi-label">Total Ventas</div><div class="kpi-value">{total_reg}</div><div class="kpi-sub">Registros filtrados</div></div>',
+        f'<div class="kpi-card"><div class="kpi-label">Total Libros</div><div class="kpi-value">{total_unidades_libros}</div><div class="kpi-sub">Unidades filtradas</div></div>',
         unsafe_allow_html=True,
     )
 with k2:
@@ -433,13 +474,14 @@ st.markdown("<br>", unsafe_allow_html=True)
 
 # --- Resúmenes ---
 resumen_libros = (
-    df_filtrado["_libro_norm"]
-    .value_counts()
+    serie_libros_individuales.value_counts()
     .rename_axis("Libro")
     .reset_index(name="Ventas")
 )
-if not resumen_libros.empty and total_reg > 0:
-    resumen_libros["Porcentaje (%)"] = (resumen_libros["Ventas"] / total_reg * 100).round(1)
+if not resumen_libros.empty and total_unidades_libros > 0:
+    resumen_libros["Porcentaje (%)"] = (
+        resumen_libros["Ventas"] / total_unidades_libros * 100
+    ).round(1)
     resumen_libros["Etiqueta"] = resumen_libros.apply(
         lambda r: f"{int(r['Ventas'])} ({r['Porcentaje (%)']}%)", axis=1
     )
@@ -455,10 +497,14 @@ if not fechas_series.empty:
     resumen_fechas["Acumulado"] = resumen_fechas["Ventas"].cumsum()
     resumen_fechas["Fecha_Etiqueta"] = resumen_fechas["Fecha"].apply(formatear_fecha_es)
 else:
-    resumen_fechas = pd.DataFrame(columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta"])
+    resumen_fechas = pd.DataFrame(
+        columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta"]
+    )
 
 # --- Pestañas ---
-tab_graficos, tab_datos = st.tabs(["📊 Gráficos y Resumen", "📋 Registros y Exportación"])
+tab_graficos, tab_datos = st.tabs(
+    ["📊 Gráficos y Resumen", "📋 Registros y Exportación"]
+)
 
 with tab_graficos:
     g1, g2 = st.columns([1.05, 1.25])
@@ -503,7 +549,11 @@ with tab_graficos:
                 ),
                 yaxis=dict(title="", tickfont=dict(size=12, color="#0F172A")),
             )
-            st.plotly_chart(fig_libros, use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(
+                fig_libros,
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
             st.dataframe(
                 resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
                 use_container_width=True,
@@ -530,7 +580,9 @@ with tab_graficos:
                     fill="tozeroy",
                     fillcolor="rgba(79, 70, 229, 0.12)",
                     line=dict(color="#4F46E5", width=3, shape="spline"),
-                    marker=dict(size=10, color="#4F46E5", line=dict(color="#FFFFFF", width=2)),
+                    marker=dict(
+                        size=10, color="#4F46E5", line=dict(color="#FFFFFF", width=2)
+                    ),
                 )
             )
 
@@ -574,7 +626,11 @@ with tab_graficos:
                     tickfont=dict(size=12, color="#0F172A"),
                 ),
             )
-            st.plotly_chart(fig_fechas, use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(
+                fig_fechas,
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
         else:
             st.info("No hay fechas válidas para graficar en este rango.")
         st.markdown("</div>", unsafe_allow_html=True)
@@ -586,7 +642,9 @@ with tab_datos:
 
     if es_admin:
         if not tabla_limpia.empty:
-            etiqueta_archivo = "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
+            etiqueta_archivo = (
+                "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
+            )
             sello_tiempo = datetime.now().strftime("%Y%m%d_%H%M")
 
             d1, d2 = st.columns(2)
@@ -614,5 +672,7 @@ with tab_datos:
         else:
             st.caption("No hay registros para exportar con los filtros actuales.")
     else:
-        st.info("🔒 Tu perfil de **Lector** permite consultar los datos, pero la descarga de reportes está reservada para **Administrador**.")
+        st.info(
+            "🔒 Tu perfil de **Lector** permite consultar los datos, pero la descarga de reportes está reservada para **Administrador**."
+        )
     st.markdown("</div>", unsafe_allow_html=True)
