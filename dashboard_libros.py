@@ -1,5 +1,4 @@
-from datetime import datetime, timedelta
-import hashlib
+from datetime import datetime
 import hmac
 from io import BytesIO
 import re
@@ -14,67 +13,30 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-URL_CSV = (
-    "https://docs.google.com/spreadsheets/d/"
-    "1C3TIWWyNhyB-PVZHuTcS4Vhib3onPMf-LPTa8ckrR-4/export?format=csv&gid=2003040125"
+# Palabras clave en nombres de columna que contienen datos personales del cliente
+COLUMNAS_SENSIBLES_KEYWORDS = (
+    "nombre",
+    "cliente",
+    "correo",
+    "email",
+    "mail",
+    "tel",
+    "cel",
+    "whatsapp",
+    "direccion",
+    "dirección",
+    "cedula",
+    "cédula",
+    "dni",
+    "ruc",
+    "documento",
+    "identificacion",
+    "identificación",
 )
-
-MESES_ES = {
-    1: "ene",
-    2: "feb",
-    3: "mar",
-    4: "abr",
-    5: "may",
-    6: "jun",
-    7: "jul",
-    8: "ago",
-    9: "sep",
-    10: "oct",
-    11: "nov",
-    12: "dic",
-}
-
-MAX_INTENTOS_FALLIDOS = 5
-SEGUNDOS_BLOQUEO = 120
-
-
-# =====================================================================
-# SEGURIDAD: HASH PBKDF2, PERFILES Y CONTROL DE INTENTOS
-# =====================================================================
-def verificar_clave(clave_ingresada: str, valor_guardado: str) -> bool:
-    """
-    Verifica una contraseña contra:
-    - Formato hash recomendado: pbkdf2_sha256$<iteraciones>$<salt_hex>$<hash_hex>
-    - O contraseña plana de respaldo (si no empieza con pbkdf2_sha256$).
-    """
-    if not isinstance(valor_guardado, str) or not valor_guardado:
-        return False
-
-    if valor_guardado.startswith("pbkdf2_sha256$"):
-        partes = valor_guardado.split("$")
-        if len(partes) != 4:
-            return False
-        _, iter_str, salt_hex, hash_hex = partes
-        try:
-            iteraciones = int(iter_str)
-            salt = bytes.fromhex(salt_hex)
-            hash_esperado = bytes.fromhex(hash_hex)
-        except ValueError:
-            return False
-
-        hash_calculado = hashlib.pbkdf2_hmac(
-            "sha256",
-            clave_ingresada.encode("utf-8"),
-            salt,
-            iteraciones,
-        )
-        return hmac.compare_digest(hash_calculado, hash_esperado)
-
-    return hmac.compare_digest(clave_ingresada, valor_guardado)
 
 
 def obtener_perfil_usuario(usuario: str) -> str:
-    """Devuelve 'admin' o 'lector' según [perfiles] en st.secrets."""
+    """Devuelve 'admin' o 'lector' según la tabla [perfiles] en st.secrets."""
     perfiles = st.secrets.get("perfiles", {})
     perfiles_norm = {
         str(k).strip().lower(): str(v).strip().lower()
@@ -85,7 +47,7 @@ def obtener_perfil_usuario(usuario: str) -> str:
 
 
 def verificar_acceso() -> bool:
-    """Control de acceso para hasta 4 usuarios con protección contra fuerza bruta."""
+    """Control de acceso para un máximo de 4 usuarios configurados en st.secrets."""
     if st.session_state.get("autenticado"):
         if "perfil_actual" not in st.session_state:
             st.session_state["perfil_actual"] = obtener_perfil_usuario(
@@ -99,21 +61,6 @@ def verificar_acceso() -> bool:
             "⚠️ Sistema de seguridad activo, pero aún no hay usuarios configurados en **Secrets** de Streamlit Cloud."
         )
         st.stop()
-
-    intentos_fallidos = int(st.session_state.get("intentos_fallidos", 0))
-    bloqueado_hasta = st.session_state.get("bloqueado_hasta")
-    ahora = datetime.now()
-
-    if bloqueado_hasta and ahora < bloqueado_hasta:
-        restantes = int((bloqueado_hasta - ahora).total_seconds()) + 1
-        st.error(
-            f"⏳ Demasiados intentos fallidos. Espera **{restantes} segundos** antes de volver a intentarlo."
-        )
-        return False
-    elif bloqueado_hasta and ahora >= bloqueado_hasta:
-        st.session_state["intentos_fallidos"] = 0
-        st.session_state.pop("bloqueado_hasta", None)
-        intentos_fallidos = 0
 
     st.markdown(
         """
@@ -168,7 +115,7 @@ def verificar_acceso() -> bool:
                     str(k).strip().lower(): str(v)
                     for k, v in dict(usuarios_autorizados).items()
                 }
-                if usuario in usuarios_norm and verificar_clave(
+                if usuario in usuarios_norm and hmac.compare_digest(
                     clave, usuarios_norm[usuario]
                 ):
                     st.session_state["autenticado"] = True
@@ -176,27 +123,9 @@ def verificar_acceso() -> bool:
                     st.session_state["perfil_actual"] = obtener_perfil_usuario(
                         usuario
                     )
-                    st.session_state["intentos_fallidos"] = 0
-                    st.session_state.pop("bloqueado_hasta", None)
-                    st.session_state["hora_login"] = datetime.now().strftime(
-                        "%d/%m/%Y %H:%M:%S"
-                    )
                     st.rerun()
                 else:
-                    intentos_fallidos += 1
-                    st.session_state["intentos_fallidos"] = intentos_fallidos
-                    if intentos_fallidos >= MAX_INTENTOS_FALLIDOS:
-                        st.session_state["bloqueado_hasta"] = datetime.now() + timedelta(
-                            seconds=SEGUNDOS_BLOQUEO
-                        )
-                        st.error(
-                            f"🚫 Límite de {MAX_INTENTOS_FALLIDOS} intentos alcanzado. Acceso pausado por {SEGUNDOS_BLOQUEO} segundos."
-                        )
-                    else:
-                        restantes_intentos = MAX_INTENTOS_FALLIDOS - intentos_fallidos
-                        st.error(
-                            f"❌ Usuario o contraseña incorrectos. Intentos restantes: **{restantes_intentos}**."
-                        )
+                    st.error("❌ Usuario o contraseña incorrectos.")
 
     return False
 
@@ -206,31 +135,47 @@ if not verificar_acceso():
 
 perfil_actual = st.session_state.get("perfil_actual", "lector")
 es_admin = perfil_actual == "admin"
-usuario_actual = st.session_state.get("usuario_actual", "")
 
 
-# =====================================================================
-# ESTILOS Y UTILIDADES DE DATOS
-# =====================================================================
+URL_CSV = (
+    "https://docs.google.com/spreadsheets/d/"
+    "1C3TIWWyNhyB-PVZHuTcS4Vhib3onPMf-LPTa8ckrR-4/export?format=csv&gid=2003040125"
+)
+
+MESES_ES = {
+    1: "ene",
+    2: "feb",
+    3: "mar",
+    4: "abr",
+    5: "may",
+    6: "jun",
+    7: "jul",
+    8: "ago",
+    9: "sep",
+    10: "oct",
+    11: "nov",
+    12: "dic",
+}
+
 st.markdown(
     """
     <style>
         .block-container {
-            padding-top: 1.4rem;
+            padding-top: 1.5rem;
             padding-bottom: 2.5rem;
             max-width: 1360px;
         }
         .hero-box {
             background: linear-gradient(120deg, #1E1B4B 0%, #312E81 55%, #4338CA 100%);
             color: #FFFFFF;
-            padding: 1.35rem 1.7rem;
+            padding: 1.4rem 1.75rem;
             border-radius: 14px;
-            margin-bottom: 1.15rem;
+            margin-bottom: 1.25rem;
             box-shadow: 0 10px 25px -12px rgba(30, 27, 75, 0.45);
         }
         .hero-box h1 {
             color: #FFFFFF !important;
-            font-size: 1.7rem !important;
+            font-size: 1.75rem !important;
             font-weight: 700 !important;
             margin: 0 0 0.25rem 0 !important;
             padding: 0 !important;
@@ -238,7 +183,7 @@ st.markdown(
         .hero-box p {
             color: #E0E7FF;
             margin: 0;
-            font-size: 0.93rem;
+            font-size: 0.95rem;
         }
         .kpi-card {
             background: #FFFFFF;
@@ -274,7 +219,7 @@ st.markdown(
             background: #FFFFFF;
             border: 1px solid #E2E8F0;
             border-radius: 12px;
-            padding: 1.1rem 1.35rem 0.85rem 1.35rem;
+            padding: 1.1rem 1.35rem 0.8rem 1.35rem;
             box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
             margin-bottom: 1rem;
         }
@@ -313,15 +258,63 @@ def obtener_columna_libro(df: pd.DataFrame) -> str | None:
 
 
 def extraer_libros_fila(valor: str) -> list[str]:
-    """Separa múltiples libros por coma, punto y coma o barra sin crear combinaciones."""
+    """Separa múltiples libros por coma sin crear categorías combinadas."""
     if pd.isna(valor):
         return ["SIN ESPECIFICAR"]
-    partes = [
-        re.sub(r"\s+", " ", p.strip().upper())
-        for p in re.split(r"[,;/]", str(valor))
-        if p.strip()
-    ]
+    partes = [p.strip().upper() for p in str(valor).split(",") if p.strip()]
     return partes if partes else ["SIN ESPECIFICAR"]
+
+
+def es_columna_sensible(nombre_col: str) -> bool:
+    col_lower = nombre_col.strip().lower()
+    return any(kw in col_lower for kw in COLUMNAS_SENSIBLES_KEYWORDS)
+
+
+def enmascarar_valor(valor, nombre_col: str) -> str:
+    """Enmascara datos personales manteniendo referencia parcial no identificable."""
+    if pd.isna(valor):
+        return ""
+    texto = str(valor).strip()
+    if not texto:
+        return ""
+
+    col_lower = nombre_col.strip().lower()
+
+    # Correo electrónico: j***@gmail.com
+    if "@" in texto or any(k in col_lower for k in ("correo", "email", "mail")):
+        if "@" in texto:
+            usuario_mail, dominio = texto.split("@", 1)
+            prefijo = usuario_mail[0] if usuario_mail else "*"
+            return f"{prefijo}***@{dominio}"
+        return f"{texto[:2]}***"
+
+    # Teléfono / documento numérico: ****1234
+    solo_digitos = re.sub(r"\D", "", texto)
+    if any(k in col_lower for k in ("tel", "cel", "whatsapp", "cedula", "cédula", "dni", "ruc", "documento")):
+        if len(solo_digitos) >= 4:
+            return f"****{solo_digitos[-4:]}"
+        return "****"
+
+    # Nombres / direcciones: inicial de cada palabra + ***
+    palabras = texto.split()
+    return " ".join(f"{p[0]}***" if len(p) > 1 else "*" for p in palabras)
+
+
+def aplicar_privacidad_por_rol(df_tabla: pd.DataFrame, admin: bool) -> tuple[pd.DataFrame, list[str]]:
+    """
+    Si es admin devuelve la tabla intacta.
+    Si es lector enmascara las columnas con datos personales.
+    """
+    if admin:
+        return df_tabla.copy(), []
+
+    df_seguro = df_tabla.copy()
+    cols_protegidas = []
+    for col in df_seguro.columns:
+        if es_columna_sensible(col):
+            cols_protegidas.append(col)
+            df_seguro[col] = df_seguro[col].apply(lambda v: enmascarar_valor(v, col))
+    return df_seguro, cols_protegidas
 
 
 @st.cache_data(ttl=60, show_spinner="Sincronizando con Google Sheets...")
@@ -353,20 +346,17 @@ def generar_excel(
     tabla_limpia: pd.DataFrame,
     resumen_libros: pd.DataFrame,
     resumen_fechas: pd.DataFrame,
-    auditoria_df: pd.DataFrame,
 ) -> bytes:
     buffer = BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         tabla_limpia.to_excel(writer, index=False, sheet_name="Detalle")
         resumen_libros.to_excel(writer, index=False, sheet_name="Resumen_Libros")
         resumen_fechas.to_excel(writer, index=False, sheet_name="Resumen_Fechas")
-        auditoria_df.to_excel(writer, index=False, sheet_name="Auditoria_Reporte")
 
         for nombre_hoja, frame in [
             ("Detalle", tabla_limpia),
             ("Resumen_Libros", resumen_libros),
             ("Resumen_Fechas", resumen_fechas),
-            ("Auditoria_Reporte", auditoria_df),
         ]:
             ws = writer.sheets[nombre_hoja]
             for idx, col in enumerate(frame.columns, start=1):
@@ -379,14 +369,12 @@ def generar_excel(
                     ]
                 )
                 letra_col = ws.cell(row=1, column=idx).column_letter
-                ws.column_dimensions[letra_col].width = min(max(max_len + 4, 12), 50)
+                ws.column_dimensions[letra_col].width = min(max(max_len + 4, 12), 45)
 
     return buffer.getvalue()
 
 
-# =====================================================================
-# CARGA DE DATOS
-# =====================================================================
+# --- Carga de datos ---
 try:
     df_nuevo = cargar_datos()
     st.session_state["ultimo_df"] = df_nuevo
@@ -400,57 +388,16 @@ except Exception as e:
 
 df = st.session_state["ultimo_df"].copy()
 
-# Inicializar estado de filtros rápidos
-if "usar_fechas" not in st.session_state:
-    st.session_state["usar_fechas"] = False
-if "rango_fechas" not in st.session_state:
-    st.session_state["rango_fechas"] = None
-if "libros_sel" not in st.session_state:
-    st.session_state["libros_sel"] = []
-if "busqueda_rapida" not in st.session_state:
-    st.session_state["busqueda_rapida"] = ""
-
-
-def aplicar_preset_fecha(preset: str):
-    hoy = datetime.today().date()
-    fechas_validas = df["_fecha"].dropna()
-    min_f = fechas_validas.min() if not fechas_validas.empty else hoy
-    max_f = max(fechas_validas.max() if not fechas_validas.empty else hoy, hoy)
-
-    if preset == "todo":
-        st.session_state["usar_fechas"] = False
-        st.session_state["rango_fechas"] = None
-    elif preset == "hoy":
-        st.session_state["usar_fechas"] = True
-        st.session_state["rango_fechas"] = (hoy, hoy)
-    elif preset == "7d":
-        ini = max(hoy - timedelta(days=6), min_f)
-        st.session_state["usar_fechas"] = True
-        st.session_state["rango_fechas"] = (ini, max_f)
-    elif preset == "mes":
-        ini = max(hoy.replace(day=1), min_f)
-        st.session_state["usar_fechas"] = True
-        st.session_state["rango_fechas"] = (ini, max_f)
-
-
-def limpiar_todos_filtros():
-    st.session_state["usar_fechas"] = False
-    st.session_state["rango_fechas"] = None
-    st.session_state["libros_sel"] = []
-    st.session_state["busqueda_rapida"] = ""
-
-
-# =====================================================================
-# BARRA LATERAL: SESIÓN, PERFIL Y FILTROS
-# =====================================================================
+# --- Barra lateral (Sesión, Perfil y Filtros) ---
 etiqueta_perfil = "🛡️ Administrador" if es_admin else "👁️ Lector"
 st.sidebar.markdown(
-    f"👤 Sesión: **{usuario_actual}**  \n"
+    f"👤 Sesión: **{st.session_state.get('usuario_actual', '')}**  \n"
     f"Perfil: **{etiqueta_perfil}**"
 )
 if st.sidebar.button("🚪 Cerrar sesión", use_container_width=True):
-    for k in ["autenticado", "usuario_actual", "perfil_actual", "hora_login"]:
-        st.session_state.pop(k, None)
+    st.session_state["autenticado"] = False
+    st.session_state.pop("usuario_actual", None)
+    st.session_state.pop("perfil_actual", None)
     st.rerun()
 
 st.sidebar.markdown("---")
@@ -458,13 +405,11 @@ st.sidebar.markdown("### 🎛️ Filtros de Reporte")
 if "ultima_sync" in st.session_state:
     st.sidebar.caption(f"🟢 Sincronizado: {st.session_state['ultima_sync']}")
 
-c_ref, c_lim = st.sidebar.columns(2)
-if c_ref.button("🔄 Actualizar", use_container_width=True):
+if st.sidebar.button("🔄 Actualizar datos", use_container_width=True):
     st.cache_data.clear()
     st.rerun()
-if c_lim.button("🧹 Limpiar", use_container_width=True):
-    limpiar_todos_filtros()
-    st.rerun()
+
+st.sidebar.markdown("---")
 
 libros_base = ["HISTORY", "BIOLOGY"]
 todos_los_libros = {
@@ -481,84 +426,45 @@ if any("SIN ESPECIFICAR" in lista for lista in df["_libros_lista"]):
 libros_sel = st.sidebar.multiselect(
     "Filtrar por libro",
     options=opciones_libros,
-    default=[x for x in st.session_state["libros_sel"] if x in opciones_libros],
+    default=[],
     placeholder="Todos los libros",
 )
-st.session_state["libros_sel"] = libros_sel
 
-st.sidebar.markdown("**Atajos de fecha**")
-p1, p2, p3, p4 = st.sidebar.columns(4)
-if p1.button("Todo", use_container_width=True):
-    aplicar_preset_fecha("todo")
-    st.rerun()
-if p2.button("Hoy", use_container_width=True):
-    aplicar_preset_fecha("hoy")
-    st.rerun()
-if p3.button("7d", use_container_width=True):
-    aplicar_preset_fecha("7d")
-    st.rerun()
-if p4.button("Mes", use_container_width=True):
-    aplicar_preset_fecha("mes")
-    st.rerun()
-
-usar_fechas = st.sidebar.checkbox(
-    "Filtrar por rango de fechas",
-    value=st.session_state["usar_fechas"],
-)
-st.session_state["usar_fechas"] = usar_fechas
-
+usar_fechas = st.sidebar.checkbox("Filtrar por rango de fechas", value=False)
 fecha_ini = None
 fecha_fin = None
 
 if usar_fechas:
     fechas_validas = df["_fecha"].dropna()
-    hoy = datetime.today().date()
-    min_f = fechas_validas.min() if not fechas_validas.empty else hoy
-    max_f = max(fechas_validas.max() if not fechas_validas.empty else hoy, hoy)
-
-    rango_actual = st.session_state.get("rango_fechas")
-    if (
-        isinstance(rango_actual, tuple)
-        and len(rango_actual) == 2
-        and rango_actual[0] is not None
-        and rango_actual[1] is not None
-    ):
-        ini_def = max(min(rango_actual[0], max_f), min_f)
-        fin_def = max(min(rango_actual[1], max_f), min_f)
-        if ini_def > fin_def:
-            ini_def = fin_def
-        valor_rango = (ini_def, fin_def)
+    if not fechas_validas.empty:
+        min_f, max_f = fechas_validas.min(), fechas_validas.max()
     else:
-        valor_rango = (min_f, max_f)
+        min_f = max_f = datetime.today().date()
 
     rango = st.sidebar.date_input(
         "Rango de fechas",
-        value=valor_rango,
+        value=(min_f, max_f),
         min_value=min_f,
         max_value=max_f,
     )
     if isinstance(rango, tuple) and len(rango) == 2:
         fecha_ini, fecha_fin = rango
-        st.session_state["rango_fechas"] = (fecha_ini, fecha_fin)
     elif isinstance(rango, tuple) and len(rango) == 1:
         fecha_ini = fecha_fin = rango[0]
-        st.session_state["rango_fechas"] = (fecha_ini, fecha_fin)
 
+placeholder_busqueda = (
+    "Nombre, correo, teléfono..." if es_admin else "Libro, fecha, estado..."
+)
 busqueda = (
     st.sidebar.text_input(
         "Búsqueda rápida",
-        value=st.session_state["busqueda_rapida"],
-        placeholder="Nombre, correo, teléfono...",
+        placeholder=placeholder_busqueda,
     )
     .strip()
     .lower()
 )
-st.session_state["busqueda_rapida"] = busqueda
 
-
-# =====================================================================
-# APLICAR FILTROS Y CÁLCULO EXACTO DE UNIDADES
-# =====================================================================
+# --- Aplicar filtros ---
 mascara = pd.Series([True] * len(df), index=df.index)
 if libros_sel:
     mascara &= df["_libros_lista"].apply(
@@ -574,29 +480,34 @@ if usar_fechas and fecha_ini and fecha_fin:
 df_filtrado = df[mascara].copy()
 tabla_limpia = df_filtrado.drop(columns=["_libros_lista", "_fecha"], errors="ignore")
 
+# Aplicar privacidad antes de la búsqueda rápida para evitar fugas por búsqueda en lector
+tabla_visible, cols_enmascaradas = aplicar_privacidad_por_rol(tabla_limpia, es_admin)
+
 if busqueda:
-    coincide_texto = tabla_limpia.apply(
+    coincide_texto = tabla_visible.apply(
         lambda fila: any(busqueda in str(val).lower() for val in fila if pd.notna(val)),
         axis=1,
     )
     df_filtrado = df_filtrado[coincide_texto].copy()
     tabla_limpia = tabla_limpia[coincide_texto].copy()
+    tabla_visible = tabla_visible[coincide_texto].copy()
 
-# Si hay libros seleccionados en el filtro, contamos solo esos libros dentro de las filas filtradas;
-# si no hay filtro de libros, contamos cada libro individual de todas las filas filtradas.
-if libros_sel:
-    libros_a_contar = [
-        lib
-        for lista in df_filtrado["_libros_lista"]
-        for lib in lista
-        if lib in libros_sel
-    ]
-else:
-    libros_a_contar = [
-        lib for lista in df_filtrado["_libros_lista"] for lib in lista
-    ]
+# --- Encabezado ---
+st.markdown(
+    f"""
+    <div class="hero-box">
+        <h1>📖 Panel de Ventas · Libros</h1>
+        <p>Reportes en tiempo real desde Google Sheets · Perfil activo: {etiqueta_perfil}</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-serie_libros_individuales = pd.Series(libros_a_contar, dtype="str")
+# --- Conteo individual por libro ---
+serie_libros_individuales = pd.Series(
+    [lib for lista in df_filtrado["_libros_lista"] for lib in lista],
+    dtype="str",
+)
 
 total_unidades_libros = len(serie_libros_individuales)
 cant_history = int((serie_libros_individuales == "HISTORY").sum())
@@ -617,30 +528,11 @@ pct_b = (
     if total_unidades_libros > 0
     else "0.0% de unidades"
 )
-pct_o = (
-    f"{cant_otros / total_unidades_libros * 100:.1f}% de unidades"
-    if total_unidades_libros > 0
-    else "0.0% de unidades"
-)
-
-
-# =====================================================================
-# ENCABEZADO Y KPIs
-# =====================================================================
-st.markdown(
-    f"""
-    <div class="hero-box">
-        <h1>📖 Panel de Ventas · Libros</h1>
-        <p>Reportes en tiempo real desde Google Sheets · Usuario: <b>{usuario_actual}</b> ({etiqueta_perfil})</p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 
 k1, k2, k3, k4 = st.columns(4)
 with k1:
     st.markdown(
-        f'<div class="kpi-card"><div class="kpi-label">Total Libros</div><div class="kpi-value">{total_unidades_libros}</div><div class="kpi-sub">{len(df_filtrado)} filas coincidentes</div></div>',
+        f'<div class="kpi-card"><div class="kpi-label">Total Libros</div><div class="kpi-value">{total_unidades_libros}</div><div class="kpi-sub">Unidades filtradas</div></div>',
         unsafe_allow_html=True,
     )
 with k2:
@@ -655,16 +547,13 @@ with k3:
     )
 with k4:
     st.markdown(
-        f'<div class="kpi-card slate"><div class="kpi-label">Otros / Sin dato</div><div class="kpi-value">{cant_otros}</div><div class="kpi-sub">{pct_o}</div></div>',
+        f'<div class="kpi-card slate"><div class="kpi-label">Otros / Sin dato</div><div class="kpi-value">{cant_otros}</div><div class="kpi-sub">Otras categorías</div></div>',
         unsafe_allow_html=True,
     )
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-
-# =====================================================================
-# RESÚMENES Y TENDENCIA DESGLOSADA
-# =====================================================================
+# --- Resúmenes ---
 resumen_libros = (
     serie_libros_individuales.value_counts()
     .rename_axis("Libro")
@@ -693,35 +582,9 @@ else:
         columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta"]
     )
 
-# Desglose diario por libro individual
-filas_desglose = []
-for _, fila in df_filtrado.iterrows():
-    f_val = fila["_fecha"]
-    if pd.isna(f_val) or f_val is None:
-        continue
-    for lib in fila["_libros_lista"]:
-        if libros_sel and lib not in libros_sel:
-            continue
-        filas_desglose.append({"Fecha": f_val, "Libro": lib})
-
-if filas_desglose:
-    df_desglose = pd.DataFrame(filas_desglose)
-    pivote_libros = (
-        df_desglose.groupby(["Fecha", "Libro"])
-        .size()
-        .unstack(fill_value=0)
-        .sort_index()
-    )
-    pivote_libros["Fecha_Etiqueta"] = pivote_libros.index.map(formatear_fecha_es)
-else:
-    pivote_libros = pd.DataFrame()
-
-
-# =====================================================================
-# PESTAÑAS DE VISUALIZACIÓN Y EXPORTACIÓN
-# =====================================================================
-tab_graficos, tab_tendencia, tab_datos = st.tabs(
-    ["📊 Gráficos y Resumen", "📈 Desglose por Libro", "📋 Registros y Exportación"]
+# --- Pestañas ---
+tab_graficos, tab_datos = st.tabs(
+    ["📊 Gráficos y Resumen", "📋 Registros y Exportación"]
 )
 
 with tab_graficos:
@@ -729,7 +592,7 @@ with tab_graficos:
 
     with g1:
         st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.markdown("**Ventas por Libro (Unidades Individuales)**")
+        st.markdown("**Ventas por Libro**")
         if not resumen_libros.empty:
             orden_libros = resumen_libros.sort_values("Ventas", ascending=True)
             color_map = {
@@ -808,7 +671,7 @@ with tab_graficos:
                 go.Bar(
                     x=resumen_fechas["Fecha_Etiqueta"],
                     y=resumen_fechas["Ventas"],
-                    name="Registros del día",
+                    name="Ventas del día",
                     text=resumen_fechas["Ventas"].astype(str),
                     textposition="inside",
                     insidetextanchor="middle",
@@ -853,59 +716,16 @@ with tab_graficos:
             st.info("No hay fechas válidas para graficar en este rango.")
         st.markdown("</div>", unsafe_allow_html=True)
 
-with tab_tendencia:
-    st.markdown('<div class="section-card">', unsafe_allow_html=True)
-    st.markdown("**Unidades Vendidas por Fecha y Libro Individual**")
-    if not pivote_libros.empty:
-        cols_libros = [c for c in pivote_libros.columns if c != "Fecha_Etiqueta"]
-        color_map = {
-            "HISTORY": "#059669",
-            "BIOLOGY": "#D97706",
-            "SIN ESPECIFICAR": "#64748B",
-        }
-        fig_desglose = go.Figure()
-        for col_lib in cols_libros:
-            fig_desglose.add_trace(
-                go.Bar(
-                    x=pivote_libros["Fecha_Etiqueta"],
-                    y=pivote_libros[col_lib],
-                    name=col_lib,
-                    text=pivote_libros[col_lib].astype(str),
-                    textposition="auto",
-                    marker=dict(
-                        color=color_map.get(col_lib, "#4F46E5"), cornerradius=5
-                    ),
-                )
-            )
-        fig_desglose.update_layout(
-            barmode="group",
-            height=340,
-            margin=dict(l=10, r=10, t=30, b=10),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            xaxis=dict(title="", type="category"),
-            yaxis=dict(title="Unidades", gridcolor="#E2E8F0", zeroline=False),
-        )
-        st.plotly_chart(
-            fig_desglose,
-            use_container_width=True,
-            config={"displayModeBar": False},
-        )
-        st.dataframe(
-            pivote_libros.set_index("Fecha_Etiqueta").reset_index().rename(
-                columns={"Fecha_Etiqueta": "Fecha"}
-            ),
-            use_container_width=True,
-            hide_index=True,
-        )
-    else:
-        st.info("No hay datos con fecha para mostrar el desglose por libro.")
-    st.markdown("</div>", unsafe_allow_html=True)
-
 with tab_datos:
     st.markdown('<div class="section-card">', unsafe_allow_html=True)
     st.markdown("**Detalle de registros**")
-    st.dataframe(tabla_limpia, use_container_width=True, hide_index=True)
+
+    if not es_admin and cols_enmascaradas:
+        st.caption(
+            f"🛡️ Privacidad activa: columnas personales enmascaradas ({', '.join(cols_enmascaradas)})."
+        )
+
+    st.dataframe(tabla_visible, use_container_width=True, hide_index=True)
 
     if es_admin:
         if not tabla_limpia.empty:
@@ -913,25 +733,6 @@ with tab_datos:
                 "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
             )
             sello_tiempo = datetime.now().strftime("%Y%m%d_%H%M")
-            rango_texto = (
-                f"{fecha_ini} a {fecha_fin}"
-                if (usar_fechas and fecha_ini and fecha_fin)
-                else "Todo el historial"
-            )
-            auditoria_df = pd.DataFrame(
-                [
-                    {
-                        "Generado_En": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-                        "Usuario": usuario_actual,
-                        "Perfil": perfil_actual,
-                        "Filtro_Libros": ", ".join(libros_sel) if libros_sel else "Todos",
-                        "Filtro_Fechas": rango_texto,
-                        "Busqueda": busqueda if busqueda else "Ninguna",
-                        "Total_Unidades_Libros": total_unidades_libros,
-                        "Filas_Exportadas": len(tabla_limpia),
-                    }
-                ]
-            )
 
             d1, d2 = st.columns(2)
             csv_bytes = tabla_limpia.to_csv(index=False).encode("utf-8-sig")
@@ -947,7 +748,6 @@ with tab_datos:
                 tabla_limpia,
                 resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
                 resumen_fechas[["Fecha", "Ventas", "Acumulado"]],
-                auditoria_df,
             )
             d2.download_button(
                 label="⬇️ Descargar informe en Excel (.xlsx)",
@@ -960,6 +760,6 @@ with tab_datos:
             st.caption("No hay registros para exportar con los filtros actuales.")
     else:
         st.info(
-            "🔒 Tu perfil de **Lector** permite consultar los datos, pero la descarga de reportes está reservada para **Administrador**."
+            "🔒 Tu perfil de **Lector** permite consultar los datos con protección de privacidad, pero la descarga de reportes está reservada para **Administrador**."
         )
     st.markdown("</div>", unsafe_allow_html=True)
