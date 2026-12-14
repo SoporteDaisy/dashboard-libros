@@ -1,8 +1,92 @@
+import hmac
 from datetime import datetime
 from io import BytesIO
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+
+st.set_page_config(
+    page_title="Ventas de Libros · Studio",
+    page_icon="📖",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def verificar_acceso() -> bool:
+    """Control de acceso para un máximo de 4 usuarios configurados en st.secrets."""
+    if st.session_state.get("autenticado"):
+        return True
+
+    usuarios_autorizados = st.secrets.get("usuarios", {})
+    if not usuarios_autorizados:
+        st.error(
+            "⚠️ Sistema de seguridad activo, pero aún no hay usuarios configurados en **Secrets** de Streamlit Cloud."
+        )
+        st.stop()
+
+    st.markdown(
+        """
+        <style>
+            .login-header {
+                background: linear-gradient(120deg, #1E1B4B 0%, #312E81 55%, #4338CA 100%);
+                color: #FFFFFF;
+                padding: 1.5rem;
+                border-radius: 14px;
+                text-align: center;
+                margin-bottom: 1.25rem;
+            }
+            .login-header h2 {
+                color: #FFFFFF !important;
+                margin: 0 0 0.3rem 0 !important;
+                font-size: 1.5rem !important;
+            }
+            .login-header p {
+                color: #E0E7FF;
+                margin: 0;
+                font-size: 0.9rem;
+            }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _, col_centro, _ = st.columns([1, 1.35, 1])
+    with col_centro:
+        st.markdown(
+            """
+            <div class="login-header">
+                <h2>🔒 Acceso Restringido</h2>
+                <p>Panel de Ventas · Libros · Uso interno autorizado</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        with st.form("form_login", clear_on_submit=False):
+            usuario = st.text_input("Usuario", placeholder="Ej. usuario1").strip().lower()
+            clave = st.text_input("Contraseña", type="password", placeholder="••••••••")
+            entrar = st.form_submit_button("Ingresar al panel", use_container_width=True)
+
+            if entrar:
+                usuarios_norm = {
+                    str(k).strip().lower(): str(v)
+                    for k, v in dict(usuarios_autorizados).items()
+                }
+                if usuario in usuarios_norm and hmac.compare_digest(
+                    clave, usuarios_norm[usuario]
+                ):
+                    st.session_state["autenticado"] = True
+                    st.session_state["usuario_actual"] = usuario
+                    st.rerun()
+                else:
+                    st.error("❌ Usuario o contraseña incorrectos.")
+
+    return False
+
+
+if not verificar_acceso():
+    st.stop()
+
 
 URL_CSV = (
     "https://docs.google.com/spreadsheets/d/"
@@ -23,13 +107,6 @@ MESES_ES = {
     11: "nov",
     12: "dic",
 }
-
-st.set_page_config(
-    page_title="Ventas de Libros · Studio",
-    page_icon="📖",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
 
 st.markdown(
     """
@@ -204,9 +281,15 @@ except Exception as e:
 
 df = st.session_state["ultimo_df"].copy()
 
-# --- Barra lateral ---
+# --- Barra lateral (Sesión y Filtros) ---
+st.sidebar.markdown(f"👤 Sesión: **{st.session_state.get('usuario_actual', '')}**")
+if st.sidebar.button("🚪 Cerrar sesión", use_container_width=True):
+    st.session_state["autenticado"] = False
+    st.session_state.pop("usuario_actual", None)
+    st.rerun()
+
+st.sidebar.markdown("---")
 st.sidebar.markdown("### 🎛️ Filtros de Reporte")
-st.sidebar.info("Modo consulta: puedes filtrar, explorar gráficos y exportar CSV/Excel sin alterar la hoja origen.")
 if "ultima_sync" in st.session_state:
     st.sidebar.caption(f"🟢 Sincronizado: {st.session_state['ultima_sync']}")
 
@@ -285,7 +368,7 @@ st.markdown(
     """
     <div class="hero-box">
         <h1>📖 Panel de Ventas · Libros</h1>
-        <p>Reportes en tiempo real desde Google Sheets · Análisis por título, fecha y exportación limpia</p>
+        <p>Reportes en tiempo real desde Google Sheets · Acceso protegido</p>
     </div>
     """,
     unsafe_allow_html=True,
