@@ -13,9 +13,24 @@ st.set_page_config(
 )
 
 
+def obtener_perfil_usuario(usuario: str) -> str:
+    """Devuelve 'admin' o 'lector' según la tabla [perfiles] en st.secrets."""
+    perfiles = st.secrets.get("perfiles", {})
+    perfiles_norm = {
+        str(k).strip().lower(): str(v).strip().lower()
+        for k, v in dict(perfiles).items()
+    }
+    rol = perfiles_norm.get(usuario, "lector")
+    return rol if rol in {"admin", "lector"} else "lector"
+
+
 def verificar_acceso() -> bool:
     """Control de acceso para un máximo de 4 usuarios configurados en st.secrets."""
     if st.session_state.get("autenticado"):
+        if "perfil_actual" not in st.session_state:
+            st.session_state["perfil_actual"] = obtener_perfil_usuario(
+                st.session_state.get("usuario_actual", "")
+            )
         return True
 
     usuarios_autorizados = st.secrets.get("usuarios", {})
@@ -63,7 +78,7 @@ def verificar_acceso() -> bool:
             unsafe_allow_html=True,
         )
         with st.form("form_login", clear_on_submit=False):
-            usuario = st.text_input("Usuario", placeholder="Ej. usuario1").strip().lower()
+            usuario = st.text_input("Usuario", placeholder="Ej. jonnathan").strip().lower()
             clave = st.text_input("Contraseña", type="password", placeholder="••••••••")
             entrar = st.form_submit_button("Ingresar al panel", use_container_width=True)
 
@@ -77,6 +92,7 @@ def verificar_acceso() -> bool:
                 ):
                     st.session_state["autenticado"] = True
                     st.session_state["usuario_actual"] = usuario
+                    st.session_state["perfil_actual"] = obtener_perfil_usuario(usuario)
                     st.rerun()
                 else:
                     st.error("❌ Usuario o contraseña incorrectos.")
@@ -86,6 +102,9 @@ def verificar_acceso() -> bool:
 
 if not verificar_acceso():
     st.stop()
+
+perfil_actual = st.session_state.get("perfil_actual", "lector")
+es_admin = perfil_actual == "admin"
 
 
 URL_CSV = (
@@ -281,11 +300,16 @@ except Exception as e:
 
 df = st.session_state["ultimo_df"].copy()
 
-# --- Barra lateral (Sesión y Filtros) ---
-st.sidebar.markdown(f"👤 Sesión: **{st.session_state.get('usuario_actual', '')}**")
+# --- Barra lateral (Sesión, Perfil y Filtros) ---
+etiqueta_perfil = "🛡️ Administrador" if es_admin else "👁️ Lector"
+st.sidebar.markdown(
+    f"👤 Sesión: **{st.session_state.get('usuario_actual', '')}**  \n"
+    f"Perfil: **{etiqueta_perfil}**"
+)
 if st.sidebar.button("🚪 Cerrar sesión", use_container_width=True):
     st.session_state["autenticado"] = False
     st.session_state.pop("usuario_actual", None)
+    st.session_state.pop("perfil_actual", None)
     st.rerun()
 
 st.sidebar.markdown("---")
@@ -365,10 +389,10 @@ if busqueda:
 
 # --- Encabezado ---
 st.markdown(
-    """
+    f"""
     <div class="hero-box">
         <h1>📖 Panel de Ventas · Libros</h1>
-        <p>Reportes en tiempo real desde Google Sheets · Acceso protegido</p>
+        <p>Reportes en tiempo real desde Google Sheets · Perfil activo: {etiqueta_perfil}</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -560,32 +584,35 @@ with tab_datos:
     st.markdown("**Detalle de registros**")
     st.dataframe(tabla_limpia, use_container_width=True, hide_index=True)
 
-    if not tabla_limpia.empty:
-        etiqueta_archivo = "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
-        sello_tiempo = datetime.now().strftime("%Y%m%d_%H%M")
+    if es_admin:
+        if not tabla_limpia.empty:
+            etiqueta_archivo = "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
+            sello_tiempo = datetime.now().strftime("%Y%m%d_%H%M")
 
-        d1, d2 = st.columns(2)
-        csv_bytes = tabla_limpia.to_csv(index=False).encode("utf-8-sig")
-        d1.download_button(
-            label="⬇️ Descargar informe en CSV",
-            data=csv_bytes,
-            file_name=f"informe_{etiqueta_archivo}_{sello_tiempo}.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
+            d1, d2 = st.columns(2)
+            csv_bytes = tabla_limpia.to_csv(index=False).encode("utf-8-sig")
+            d1.download_button(
+                label="⬇️ Descargar informe en CSV",
+                data=csv_bytes,
+                file_name=f"informe_{etiqueta_archivo}_{sello_tiempo}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
 
-        excel_bytes = generar_excel(
-            tabla_limpia,
-            resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
-            resumen_fechas[["Fecha", "Ventas", "Acumulado"]],
-        )
-        d2.download_button(
-            label="⬇️ Descargar informe en Excel (.xlsx)",
-            data=excel_bytes,
-            file_name=f"informe_{etiqueta_archivo}_{sello_tiempo}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-        )
+            excel_bytes = generar_excel(
+                tabla_limpia,
+                resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
+                resumen_fechas[["Fecha", "Ventas", "Acumulado"]],
+            )
+            d2.download_button(
+                label="⬇️ Descargar informe en Excel (.xlsx)",
+                data=excel_bytes,
+                file_name=f"informe_{etiqueta_archivo}_{sello_tiempo}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+            )
+        else:
+            st.caption("No hay registros para exportar con los filtros actuales.")
     else:
-        st.caption("No hay registros para exportar con los filtros actuales.")
+        st.info("🔒 Tu perfil de **Lector** permite consultar los datos, pero la descarga de reportes está reservada para **Administrador**.")
     st.markdown("</div>", unsafe_allow_html=True)
