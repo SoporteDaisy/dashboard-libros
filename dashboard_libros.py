@@ -1,0 +1,508 @@
+from datetime import datetime
+from io import BytesIO
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+URL_CSV = (
+    "https://docs.google.com/spreadsheets/d/"
+    "1C3TIWWyNhyB-PVZHuTcS4Vhib3onPMf-LPTa8ckrR-4/export?format=csv&gid=2003040125"
+)
+
+MESES_ES = {
+    1: "ene",
+    2: "feb",
+    3: "mar",
+    4: "abr",
+    5: "may",
+    6: "jun",
+    7: "jul",
+    8: "ago",
+    9: "sep",
+    10: "oct",
+    11: "nov",
+    12: "dic",
+}
+
+st.set_page_config(
+    page_title="Ventas de Libros · Studio",
+    page_icon="📖",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2.5rem;
+            max-width: 1360px;
+        }
+        .hero-box {
+            background: linear-gradient(120deg, #1E1B4B 0%, #312E81 55%, #4338CA 100%);
+            color: #FFFFFF;
+            padding: 1.4rem 1.75rem;
+            border-radius: 14px;
+            margin-bottom: 1.25rem;
+            box-shadow: 0 10px 25px -12px rgba(30, 27, 75, 0.45);
+        }
+        .hero-box h1 {
+            color: #FFFFFF !important;
+            font-size: 1.75rem !important;
+            font-weight: 700 !important;
+            margin: 0 0 0.25rem 0 !important;
+            padding: 0 !important;
+        }
+        .hero-box p {
+            color: #E0E7FF;
+            margin: 0;
+            font-size: 0.95rem;
+        }
+        .kpi-card {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            padding: 1rem 1.2rem;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+            border-top: 4px solid #4F46E5;
+        }
+        .kpi-card.emerald { border-top-color: #059669; }
+        .kpi-card.amber { border-top-color: #D97706; }
+        .kpi-card.slate { border-top-color: #64748B; }
+        .kpi-label {
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #64748B;
+            margin-bottom: 0.35rem;
+        }
+        .kpi-value {
+            font-size: 1.65rem;
+            font-weight: 700;
+            color: #0F172A;
+            line-height: 1.15;
+        }
+        .kpi-sub {
+            font-size: 0.82rem;
+            color: #475569;
+            margin-top: 0.25rem;
+        }
+        .section-card {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            padding: 1.1rem 1.35rem 0.8rem 1.35rem;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+            margin-bottom: 1rem;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def parsear_fecha(valor):
+    if pd.isna(valor):
+        return None
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    for formato in ("%d-%m-%Y", "%d/%m/%Y", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(texto, formato).date()
+        except ValueError:
+            continue
+    dt = pd.to_datetime(texto, dayfirst=True, errors="coerce")
+    return dt.date() if pd.notna(dt) else None
+
+
+def formatear_fecha_es(d) -> str:
+    if pd.isna(d) or d is None:
+        return ""
+    return f"{d.day:02d} {MESES_ES.get(d.month, '')} {d.year}".strip()
+
+
+def obtener_columna_libro(df: pd.DataFrame) -> str | None:
+    for col in df.columns:
+        if col.strip().upper() == "LIBRO":
+            return col
+    return "LIBRO" if "LIBRO" in df.columns else None
+
+
+@st.cache_data(ttl=60, show_spinner="Sincronizando con Google Sheets...")
+def cargar_datos():
+    df = pd.read_csv(URL_CSV, dtype=str)
+    df.columns = [str(c).strip() for c in df.columns]
+
+    col_libro = obtener_columna_libro(df)
+    if col_libro:
+        df["_libro_norm"] = (
+            df[col_libro]
+            .fillna("")
+            .str.strip()
+            .str.upper()
+            .replace("", "SIN ESPECIFICAR")
+        )
+    else:
+        df["_libro_norm"] = "SIN ESPECIFICAR"
+
+    fechas_compra = (
+        df["Fecha De Compra"].apply(parsear_fecha)
+        if "Fecha De Compra" in df.columns
+        else pd.Series([None] * len(df))
+    )
+    fechas_marca = (
+        df["Marca temporal"].apply(parsear_fecha)
+        if "Marca temporal" in df.columns
+        else pd.Series([None] * len(df))
+    )
+    df["_fecha"] = fechas_compra.combine_first(fechas_marca)
+    return df
+
+
+def generar_excel(
+    tabla_limpia: pd.DataFrame,
+    resumen_libros: pd.DataFrame,
+    resumen_fechas: pd.DataFrame,
+) -> bytes:
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        tabla_limpia.to_excel(writer, index=False, sheet_name="Detalle")
+        resumen_libros.to_excel(writer, index=False, sheet_name="Resumen_Libros")
+        resumen_fechas.to_excel(writer, index=False, sheet_name="Resumen_Fechas")
+
+        for nombre_hoja, frame in [
+            ("Detalle", tabla_limpia),
+            ("Resumen_Libros", resumen_libros),
+            ("Resumen_Fechas", resumen_fechas),
+        ]:
+            ws = writer.sheets[nombre_hoja]
+            for idx, col in enumerate(frame.columns, start=1):
+                max_len = max(
+                    [len(str(col))]
+                    + [len(str(v)) for v in frame[col].head(200).tolist() if pd.notna(v)]
+                )
+                letra_col = ws.cell(row=1, column=idx).column_letter
+                ws.column_dimensions[letra_col].width = min(max(max_len + 4, 12), 45)
+
+    return buffer.getvalue()
+
+
+# --- Carga de datos ---
+try:
+    df_nuevo = cargar_datos()
+    st.session_state["ultimo_df"] = df_nuevo
+    st.session_state["ultima_sync"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+except Exception as e:
+    if "ultimo_df" in st.session_state:
+        st.warning(f"Sin conexión nueva ({e}). Mostrando último respaldo.")
+    else:
+        st.error(f"No se pudo conectar con Google Sheets: {e}")
+        st.stop()
+
+df = st.session_state["ultimo_df"].copy()
+
+# --- Barra lateral ---
+st.sidebar.markdown("### 🎛️ Filtros de Reporte")
+st.sidebar.info("Modo consulta: puedes filtrar, explorar gráficos y exportar CSV/Excel sin alterar la hoja origen.")
+if "ultima_sync" in st.session_state:
+    st.sidebar.caption(f"🟢 Sincronizado: {st.session_state['ultima_sync']}")
+
+if st.sidebar.button("🔄 Actualizar datos", use_container_width=True):
+    st.cache_data.clear()
+    st.rerun()
+
+st.sidebar.markdown("---")
+
+libros_base = ["HISTORY", "BIOLOGY"]
+otros_libros = sorted([x for x in df["_libro_norm"].unique() if x not in libros_base])
+opciones_libros = libros_base + otros_libros
+
+libros_sel = st.sidebar.multiselect(
+    "Filtrar por libro",
+    options=opciones_libros,
+    default=[],
+    placeholder="Todos los libros",
+)
+
+usar_fechas = st.sidebar.checkbox("Filtrar por rango de fechas", value=False)
+fecha_ini = None
+fecha_fin = None
+
+if usar_fechas:
+    fechas_validas = df["_fecha"].dropna()
+    if not fechas_validas.empty:
+        min_f, max_f = fechas_validas.min(), fechas_validas.max()
+    else:
+        min_f = max_f = datetime.today().date()
+
+    rango = st.sidebar.date_input(
+        "Rango de fechas",
+        value=(min_f, max_f),
+        min_value=min_f,
+        max_value=max_f,
+    )
+    if isinstance(rango, tuple) and len(rango) == 2:
+        fecha_ini, fecha_fin = rango
+    elif isinstance(rango, tuple) and len(rango) == 1:
+        fecha_ini = fecha_fin = rango[0]
+
+busqueda = (
+    st.sidebar.text_input(
+        "Búsqueda rápida",
+        placeholder="Nombre, correo, teléfono...",
+    )
+    .strip()
+    .lower()
+)
+
+# --- Aplicar filtros ---
+mascara = pd.Series([True] * len(df), index=df.index)
+if libros_sel:
+    mascara &= df["_libro_norm"].isin(libros_sel)
+if usar_fechas and fecha_ini and fecha_fin:
+    mascara &= (
+        df["_fecha"].notna()
+        & (df["_fecha"] >= fecha_ini)
+        & (df["_fecha"] <= fecha_fin)
+    )
+
+df_filtrado = df[mascara].copy()
+tabla_limpia = df_filtrado.drop(columns=["_libro_norm", "_fecha"], errors="ignore")
+
+if busqueda:
+    coincide_texto = tabla_limpia.apply(
+        lambda fila: any(busqueda in str(val).lower() for val in fila if pd.notna(val)),
+        axis=1,
+    )
+    df_filtrado = df_filtrado[coincide_texto].copy()
+    tabla_limpia = tabla_limpia[coincide_texto].copy()
+
+# --- Encabezado ---
+st.markdown(
+    """
+    <div class="hero-box">
+        <h1>📖 Panel de Ventas · Libros</h1>
+        <p>Reportes en tiempo real desde Google Sheets · Análisis por título, fecha y exportación limpia</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --- Tarjetas KPI ---
+total_reg = len(df_filtrado)
+cant_history = int((df_filtrado["_libro_norm"] == "HISTORY").sum())
+cant_biology = int((df_filtrado["_libro_norm"] == "BIOLOGY").sum())
+cant_otros = max(total_reg - cant_history - cant_biology, 0)
+
+pct_h = f"{cant_history / total_reg * 100:.1f}% del total" if total_reg > 0 else "0.0% del total"
+pct_b = f"{cant_biology / total_reg * 100:.1f}% del total" if total_reg > 0 else "0.0% del total"
+
+k1, k2, k3, k4 = st.columns(4)
+with k1:
+    st.markdown(
+        f'<div class="kpi-card"><div class="kpi-label">Total Ventas</div><div class="kpi-value">{total_reg}</div><div class="kpi-sub">Registros filtrados</div></div>',
+        unsafe_allow_html=True,
+    )
+with k2:
+    st.markdown(
+        f'<div class="kpi-card emerald"><div class="kpi-label">HISTORY</div><div class="kpi-value">{cant_history}</div><div class="kpi-sub">{pct_h}</div></div>',
+        unsafe_allow_html=True,
+    )
+with k3:
+    st.markdown(
+        f'<div class="kpi-card amber"><div class="kpi-label">BIOLOGY</div><div class="kpi-value">{cant_biology}</div><div class="kpi-sub">{pct_b}</div></div>',
+        unsafe_allow_html=True,
+    )
+with k4:
+    st.markdown(
+        f'<div class="kpi-card slate"><div class="kpi-label">Otros / Sin dato</div><div class="kpi-value">{cant_otros}</div><div class="kpi-sub">Otras categorías</div></div>',
+        unsafe_allow_html=True,
+    )
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# --- Resúmenes ---
+resumen_libros = (
+    df_filtrado["_libro_norm"]
+    .value_counts()
+    .rename_axis("Libro")
+    .reset_index(name="Ventas")
+)
+if not resumen_libros.empty and total_reg > 0:
+    resumen_libros["Porcentaje (%)"] = (resumen_libros["Ventas"] / total_reg * 100).round(1)
+    resumen_libros["Etiqueta"] = resumen_libros.apply(
+        lambda r: f"{int(r['Ventas'])} ({r['Porcentaje (%)']}%)", axis=1
+    )
+
+fechas_series = df_filtrado["_fecha"].dropna()
+if not fechas_series.empty:
+    resumen_fechas = (
+        fechas_series.value_counts()
+        .sort_index()
+        .rename_axis("Fecha")
+        .reset_index(name="Ventas")
+    )
+    resumen_fechas["Acumulado"] = resumen_fechas["Ventas"].cumsum()
+    resumen_fechas["Fecha_Etiqueta"] = resumen_fechas["Fecha"].apply(formatear_fecha_es)
+else:
+    resumen_fechas = pd.DataFrame(columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta"])
+
+# --- Pestañas ---
+tab_graficos, tab_datos = st.tabs(["📊 Gráficos y Resumen", "📋 Registros y Exportación"])
+
+with tab_graficos:
+    g1, g2 = st.columns([1.05, 1.25])
+
+    with g1:
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.markdown("**Ventas por Libro**")
+        if not resumen_libros.empty:
+            orden_libros = resumen_libros.sort_values("Ventas", ascending=True)
+            color_map = {
+                "HISTORY": "#059669",
+                "BIOLOGY": "#D97706",
+                "SIN ESPECIFICAR": "#64748B",
+            }
+            colores_barras = [
+                color_map.get(lib, "#4F46E5") for lib in orden_libros["Libro"]
+            ]
+
+            fig_libros = go.Figure(
+                go.Bar(
+                    x=orden_libros["Ventas"],
+                    y=orden_libros["Libro"],
+                    orientation="h",
+                    text=orden_libros["Etiqueta"],
+                    textposition="outside",
+                    cliponaxis=False,
+                    marker=dict(color=colores_barras, cornerradius=6),
+                )
+            )
+            max_x = max(int(orden_libros["Ventas"].max()) + 1, 2)
+            fig_libros.update_layout(
+                height=250,
+                margin=dict(l=10, r=75, t=14, b=10),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                xaxis=dict(
+                    range=[0, max_x],
+                    dtick=1 if max_x <= 10 else None,
+                    gridcolor="#E2E8F0",
+                    zeroline=False,
+                    title="",
+                ),
+                yaxis=dict(title="", tickfont=dict(size=12, color="#0F172A")),
+            )
+            st.plotly_chart(fig_libros, use_container_width=True, config={"displayModeBar": False})
+            st.dataframe(
+                resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("No hay datos para mostrar con los filtros actuales.")
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with g2:
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.markdown("**Evolución Diaria y Acumulada**")
+        if not resumen_fechas.empty:
+            fig_fechas = go.Figure()
+
+            fig_fechas.add_trace(
+                go.Scatter(
+                    x=resumen_fechas["Fecha_Etiqueta"],
+                    y=resumen_fechas["Acumulado"],
+                    name="Acumulado",
+                    mode="lines+markers+text",
+                    text=resumen_fechas["Acumulado"].astype(str),
+                    textposition="top center",
+                    fill="tozeroy",
+                    fillcolor="rgba(79, 70, 229, 0.12)",
+                    line=dict(color="#4F46E5", width=3, shape="spline"),
+                    marker=dict(size=10, color="#4F46E5", line=dict(color="#FFFFFF", width=2)),
+                )
+            )
+
+            fig_fechas.add_trace(
+                go.Bar(
+                    x=resumen_fechas["Fecha_Etiqueta"],
+                    y=resumen_fechas["Ventas"],
+                    name="Ventas del día",
+                    text=resumen_fechas["Ventas"].astype(str),
+                    textposition="inside",
+                    insidetextanchor="middle",
+                    textfont=dict(color="#FFFFFF", size=11),
+                    marker=dict(color="#059669", cornerradius=5),
+                    width=0.28 if len(resumen_fechas) == 1 else 0.42,
+                )
+            )
+
+            max_f = max(int(resumen_fechas["Acumulado"].max()) + 1, 2)
+            fig_fechas.update_layout(
+                height=365,
+                margin=dict(l=10, r=10, t=32, b=10),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                barmode="overlay",
+                legend=dict(
+                    orientation="h",
+                    yanchor="bottom",
+                    y=1.02,
+                    xanchor="right",
+                    x=1,
+                ),
+                yaxis=dict(
+                    range=[0, max_f],
+                    dtick=1 if max_f <= 10 else None,
+                    gridcolor="#E2E8F0",
+                    zeroline=False,
+                ),
+                xaxis=dict(
+                    title="",
+                    type="category",
+                    tickfont=dict(size=12, color="#0F172A"),
+                ),
+            )
+            st.plotly_chart(fig_fechas, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("No hay fechas válidas para graficar en este rango.")
+        st.markdown("</div>", unsafe_allow_html=True)
+
+with tab_datos:
+    st.markdown('<div class="section-card">', unsafe_allow_html=True)
+    st.markdown("**Detalle de registros**")
+    st.dataframe(tabla_limpia, use_container_width=True, hide_index=True)
+
+    if not tabla_limpia.empty:
+        etiqueta_archivo = "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
+        sello_tiempo = datetime.now().strftime("%Y%m%d_%H%M")
+
+        d1, d2 = st.columns(2)
+        csv_bytes = tabla_limpia.to_csv(index=False).encode("utf-8-sig")
+        d1.download_button(
+            label="⬇️ Descargar informe en CSV",
+            data=csv_bytes,
+            file_name=f"informe_{etiqueta_archivo}_{sello_tiempo}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+        excel_bytes = generar_excel(
+            tabla_limpia,
+            resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
+            resumen_fechas[["Fecha", "Ventas", "Acumulado"]],
+        )
+        d2.download_button(
+            label="⬇️ Descargar informe en Excel (.xlsx)",
+            data=excel_bytes,
+            file_name=f"informe_{etiqueta_archivo}_{sello_tiempo}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+    else:
+        st.caption("No hay registros para exportar con los filtros actuales.")
+    st.markdown("</div>", unsafe_allow_html=True)
