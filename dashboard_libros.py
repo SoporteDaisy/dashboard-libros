@@ -250,11 +250,21 @@ def formatear_fecha_es(d) -> str:
     return f"{d.day:02d} {MESES_ES.get(d.month, '')} {d.year}".strip()
 
 
-def obtener_columna_libro(df: pd.DataFrame) -> str | None:
+def buscar_columna(df: pd.DataFrame, objetivo_upper: str) -> str | None:
     for col in df.columns:
-        if col.strip().upper() == "LIBRO":
+        if col.strip().upper() == objetivo_upper:
             return col
-    return "LIBRO" if "LIBRO" in df.columns else None
+    return objetivo_upper if objetivo_upper in df.columns else None
+
+
+def normalizar_campo_texto(valor) -> str:
+    """Normaliza Grado y Letra para filtrado limpio sin perder vacíos."""
+    if pd.isna(valor):
+        return "SIN ESPECIFICAR"
+    texto = str(valor).strip().upper()
+    if not texto or texto in {"NONE", "NAN", "NULL", "-"}:
+        return "SIN ESPECIFICAR"
+    return texto
 
 
 def extraer_libros_fila(valor: str) -> list[str]:
@@ -263,6 +273,23 @@ def extraer_libros_fila(valor: str) -> list[str]:
         return ["SIN ESPECIFICAR"]
     partes = [p.strip().upper() for p in str(valor).split(",") if p.strip()]
     return partes if partes else ["SIN ESPECIFICAR"]
+
+
+def ordenar_opciones(valores: set[str]) -> list[str]:
+    """Ordena grados/letras numéricamente si aplica y deja 'SIN ESPECIFICAR' al final."""
+    sin_esp = "SIN ESPECIFICAR" in valores
+    limpios = [v for v in valores if v != "SIN ESPECIFICAR"]
+
+    def clave_orden(val: str):
+        m = re.match(r"^(\d+)(.*)$", val)
+        if m:
+            return (0, int(m.group(1)), m.group(2))
+        return (1, 0, val)
+
+    ordenados = sorted(limpios, key=clave_orden)
+    if sin_esp:
+        ordenados.append("SIN ESPECIFICAR")
+    return ordenados
 
 
 def es_columna_sensible(nombre_col: str) -> bool:
@@ -290,7 +317,10 @@ def enmascarar_valor(valor, nombre_col: str) -> str:
 
     # Teléfono / documento numérico: ****1234
     solo_digitos = re.sub(r"\D", "", texto)
-    if any(k in col_lower for k in ("tel", "cel", "whatsapp", "cedula", "cédula", "dni", "ruc", "documento")):
+    if any(
+        k in col_lower
+        for k in ("tel", "cel", "whatsapp", "cedula", "cédula", "dni", "ruc", "documento")
+    ):
         if len(solo_digitos) >= 4:
             return f"****{solo_digitos[-4:]}"
         return "****"
@@ -300,7 +330,9 @@ def enmascarar_valor(valor, nombre_col: str) -> str:
     return " ".join(f"{p[0]}***" if len(p) > 1 else "*" for p in palabras)
 
 
-def aplicar_privacidad_por_rol(df_tabla: pd.DataFrame, admin: bool) -> tuple[pd.DataFrame, list[str]]:
+def aplicar_privacidad_por_rol(
+    df_tabla: pd.DataFrame, admin: bool
+) -> tuple[pd.DataFrame, list[str]]:
     """
     Si es admin devuelve la tabla intacta.
     Si es lector enmascara las columnas con datos personales.
@@ -322,11 +354,23 @@ def cargar_datos():
     df = pd.read_csv(URL_CSV, dtype=str)
     df.columns = [str(c).strip() for c in df.columns]
 
-    col_libro = obtener_columna_libro(df)
+    col_libro = buscar_columna(df, "LIBRO")
     if col_libro:
         df["_libros_lista"] = df[col_libro].apply(extraer_libros_fila)
     else:
         df["_libros_lista"] = [["SIN ESPECIFICAR"]] * len(df)
+
+    col_grado = buscar_columna(df, "GRADO")
+    if col_grado:
+        df["_grado"] = df[col_grado].apply(normalizar_campo_texto)
+    else:
+        df["_grado"] = "SIN ESPECIFICAR"
+
+    col_letra = buscar_columna(df, "LETRA")
+    if col_letra:
+        df["_letra"] = df[col_letra].apply(normalizar_campo_texto)
+    else:
+        df["_letra"] = "SIN ESPECIFICAR"
 
     fechas_compra = (
         df["Fecha De Compra"].apply(parsear_fecha)
@@ -346,17 +390,22 @@ def generar_excel(
     tabla_limpia: pd.DataFrame,
     resumen_libros: pd.DataFrame,
     resumen_fechas: pd.DataFrame,
+    resumen_grado_letra: pd.DataFrame,
 ) -> bytes:
     buffer = BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         tabla_limpia.to_excel(writer, index=False, sheet_name="Detalle")
         resumen_libros.to_excel(writer, index=False, sheet_name="Resumen_Libros")
         resumen_fechas.to_excel(writer, index=False, sheet_name="Resumen_Fechas")
+        resumen_grado_letra.to_excel(
+            writer, index=False, sheet_name="Resumen_Grado_Letra"
+        )
 
         for nombre_hoja, frame in [
             ("Detalle", tabla_limpia),
             ("Resumen_Libros", resumen_libros),
             ("Resumen_Fechas", resumen_fechas),
+            ("Resumen_Grado_Letra", resumen_grado_letra),
         ]:
             ws = writer.sheets[nombre_hoja]
             for idx, col in enumerate(frame.columns, start=1):
@@ -430,6 +479,22 @@ libros_sel = st.sidebar.multiselect(
     placeholder="Todos los libros",
 )
 
+opciones_grado = ordenar_opciones(set(df["_grado"].dropna().unique()))
+grados_sel = st.sidebar.multiselect(
+    "Filtrar por Grado",
+    options=opciones_grado,
+    default=[],
+    placeholder="Todos los grados",
+)
+
+opciones_letra = ordenar_opciones(set(df["_letra"].dropna().unique()))
+letras_sel = st.sidebar.multiselect(
+    "Filtrar por Letra",
+    options=opciones_letra,
+    default=[],
+    placeholder="Todas las letras",
+)
+
 usar_fechas = st.sidebar.checkbox("Filtrar por rango de fechas", value=False)
 fecha_ini = None
 fecha_fin = None
@@ -453,7 +518,7 @@ if usar_fechas:
         fecha_ini = fecha_fin = rango[0]
 
 placeholder_busqueda = (
-    "Nombre, correo, teléfono..." if es_admin else "Libro, fecha, estado..."
+    "Nombre, correo, teléfono..." if es_admin else "Libro, grado, letra, fecha..."
 )
 busqueda = (
     st.sidebar.text_input(
@@ -470,6 +535,10 @@ if libros_sel:
     mascara &= df["_libros_lista"].apply(
         lambda lista: any(lib in libros_sel for lib in lista)
     )
+if grados_sel:
+    mascara &= df["_grado"].isin(grados_sel)
+if letras_sel:
+    mascara &= df["_letra"].isin(letras_sel)
 if usar_fechas and fecha_ini and fecha_fin:
     mascara &= (
         df["_fecha"].notna()
@@ -478,7 +547,8 @@ if usar_fechas and fecha_ini and fecha_fin:
     )
 
 df_filtrado = df[mascara].copy()
-tabla_limpia = df_filtrado.drop(columns=["_libros_lista", "_fecha"], errors="ignore")
+cols_internas = ["_libros_lista", "_fecha", "_grado", "_letra"]
+tabla_limpia = df_filtrado.drop(columns=cols_internas, errors="ignore")
 
 # Aplicar privacidad antes de la búsqueda rápida para evitar fugas por búsqueda en lector
 tabla_visible, cols_enmascaradas = aplicar_privacidad_por_rol(tabla_limpia, es_admin)
@@ -580,6 +650,44 @@ if not fechas_series.empty:
 else:
     resumen_fechas = pd.DataFrame(
         columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta"]
+    )
+
+# Resumen por Grado y Letra (contando libros individuales)
+filas_gl = []
+for _, fila in df_filtrado.iterrows():
+    for lib in fila["_libros_lista"]:
+        filas_gl.append(
+            {
+                "Grado": fila["_grado"],
+                "Letra": fila["_letra"],
+                "Libro": lib,
+            }
+        )
+
+if filas_gl:
+    df_gl = pd.DataFrame(filas_gl)
+    resumen_grado_letra = (
+        df_gl.groupby(["Grado", "Letra"], as_index=False)
+        .size()
+        .rename(columns={"size": "Ventas"})
+    )
+    resumen_grado_letra["Grupo"] = resumen_grado_letra.apply(
+        lambda r: (
+            f"{r['Grado']} - {r['Letra']}"
+            if r["Grado"] != "SIN ESPECIFICAR" or r["Letra"] != "SIN ESPECIFICAR"
+            else "SIN ESPECIFICAR"
+        ),
+        axis=1,
+    )
+    resumen_grado_letra["Porcentaje (%)"] = (
+        resumen_grado_letra["Ventas"] / total_unidades_libros * 100
+    ).round(1)
+    resumen_grado_letra = resumen_grado_letra.sort_values(
+        by=["Ventas", "Grado", "Letra"], ascending=[False, True, True]
+    ).reset_index(drop=True)
+else:
+    resumen_grado_letra = pd.DataFrame(
+        columns=["Grado", "Letra", "Ventas", "Grupo", "Porcentaje (%)"]
     )
 
 # --- Pestañas ---
@@ -716,6 +824,61 @@ with tab_graficos:
             st.info("No hay fechas válidas para graficar en este rango.")
         st.markdown("</div>", unsafe_allow_html=True)
 
+    # Bloque inferior: Distribución por Grado y Letra
+    st.markdown('<div class="section-card">', unsafe_allow_html=True)
+    st.markdown("**Ventas por Grado y Letra**")
+    if not resumen_grado_letra.empty:
+        gl1, gl2 = st.columns([1.35, 1])
+        with gl1:
+            orden_gl = resumen_grado_letra.sort_values("Ventas", ascending=True)
+            colores_gl = [
+                "#64748B" if g == "SIN ESPECIFICAR" else "#312E81"
+                for g in orden_gl["Grupo"]
+            ]
+            fig_gl = go.Figure(
+                go.Bar(
+                    x=orden_gl["Ventas"],
+                    y=orden_gl["Grupo"],
+                    orientation="h",
+                    text=orden_gl.apply(
+                        lambda r: f"{int(r['Ventas'])} ({r['Porcentaje (%)']}%)", axis=1
+                    ),
+                    textposition="outside",
+                    cliponaxis=False,
+                    marker=dict(color=colores_gl, cornerradius=6),
+                )
+            )
+            max_gl = max(int(orden_gl["Ventas"].max()) + 1, 2)
+            altura_gl = max(210, min(len(orden_gl) * 38 + 60, 460))
+            fig_gl.update_layout(
+                height=altura_gl,
+                margin=dict(l=10, r=75, t=14, b=10),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                xaxis=dict(
+                    range=[0, max_gl],
+                    dtick=1 if max_gl <= 10 else None,
+                    gridcolor="#E2E8F0",
+                    zeroline=False,
+                    title="",
+                ),
+                yaxis=dict(title="", tickfont=dict(size=12, color="#0F172A")),
+            )
+            st.plotly_chart(
+                fig_gl,
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
+        with gl2:
+            st.dataframe(
+                resumen_grado_letra[["Grado", "Letra", "Ventas", "Porcentaje (%)"]],
+                use_container_width=True,
+                hide_index=True,
+            )
+    else:
+        st.info("No hay datos de Grado y Letra para mostrar con los filtros actuales.")
+    st.markdown("</div>", unsafe_allow_html=True)
+
 with tab_datos:
     st.markdown('<div class="section-card">', unsafe_allow_html=True)
     st.markdown("**Detalle de registros**")
@@ -729,9 +892,14 @@ with tab_datos:
 
     if es_admin:
         if not tabla_limpia.empty:
-            etiqueta_archivo = (
-                "_".join([x.lower() for x in libros_sel]) if libros_sel else "todos"
-            )
+            partes_nombre = []
+            if libros_sel:
+                partes_nombre.append("_".join([x.lower() for x in libros_sel]))
+            if grados_sel:
+                partes_nombre.append("g_" + "_".join([x.lower() for x in grados_sel]))
+            if letras_sel:
+                partes_nombre.append("l_" + "_".join([x.lower() for x in letras_sel]))
+            etiqueta_archivo = "_".join(partes_nombre) if partes_nombre else "todos"
             sello_tiempo = datetime.now().strftime("%Y%m%d_%H%M")
 
             d1, d2 = st.columns(2)
@@ -748,6 +916,7 @@ with tab_datos:
                 tabla_limpia,
                 resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
                 resumen_fechas[["Fecha", "Ventas", "Acumulado"]],
+                resumen_grado_letra[["Grado", "Letra", "Ventas", "Porcentaje (%)"]],
             )
             d2.download_button(
                 label="⬇️ Descargar informe en Excel (.xlsx)",
