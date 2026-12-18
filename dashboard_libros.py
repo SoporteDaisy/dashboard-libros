@@ -139,7 +139,7 @@ es_admin = perfil_actual == "admin"
 
 URL_CSV = (
     "https://docs.google.com/spreadsheets/d/"
-    "1C3TIWWyNhyB-PVZHuTcS4Vhib3onPMf-LPTa8ckrR-4/edit?resourcekey=&gid=2003040125#gid=2003040125"
+    "14p7FjM0-q3Rb0e9PXIHfryNdC9VC5P8qTer60fwuK7U/edit?usp=sharing"
 )
 
 MESES_ES = {
