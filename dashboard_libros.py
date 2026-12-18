@@ -737,6 +737,7 @@ if filas_gl:
         by=["Ventas", "Grado", "Letra"], ascending=[False, True, True]
     ).reset_index(drop=True)
 else:
+    df_gl = pd.DataFrame(columns=["Grado", "Letra", "Libro"])
     resumen_grado_letra = pd.DataFrame(
         columns=["Grado", "Letra", "Ventas", "Grupo", "Porcentaje (%)"]
     )
@@ -747,7 +748,7 @@ tab_graficos, tab_datos = st.tabs(
 )
 
 with tab_graficos:
-    g1, g2 = st.columns([1.05, 1.25])
+    g1, g2 = st.columns([1.02, 1.28])
 
     with g1:
         st.markdown(
@@ -802,8 +803,6 @@ with tab_graficos:
                 config={"displayModeBar": False},
             )
 
-            # Barras de progreso modernas en lugar de tabla plana
-            max_ventas_lib = max(int(resumen_libros["Ventas"].max()), 1)
             for _, row in resumen_libros.iterrows():
                 lib = row["Libro"]
                 ventas = int(row["Ventas"])
@@ -835,11 +834,29 @@ with tab_graficos:
         st.markdown(
             '<div class="section-card">'
             '<div class="section-title">Evolución Diaria y Acumulada</div>'
-            '<div class="section-sub">Ritmo diario de ventas frente al acumulado</div>',
+            '<div class="section-sub">Comparativa limpia entre ventas del día y acumulado</div>',
             unsafe_allow_html=True,
         )
         if not resumen_fechas.empty:
             fig_fechas = go.Figure()
+
+            fig_fechas.add_trace(
+                go.Bar(
+                    x=resumen_fechas["Fecha_Etiqueta"],
+                    y=resumen_fechas["Ventas"],
+                    name="Ventas del día",
+                    text=resumen_fechas["Ventas"].astype(str),
+                    textposition="outside",
+                    cliponaxis=False,
+                    textfont=dict(color="#34D399", size=11),
+                    marker=dict(
+                        color="rgba(16, 185, 129, 0.85)",
+                        line=dict(color="#10B981", width=1.5),
+                        cornerradius=8,
+                    ),
+                    hovertemplate="<b>%{x}</b><br>Ventas del día: %{y}<extra></extra>",
+                )
+            )
 
             fig_fechas.add_trace(
                 go.Scatter(
@@ -851,7 +868,7 @@ with tab_graficos:
                     textposition="top center",
                     textfont=dict(color="#C7D2FE", size=12),
                     fill="tozeroy",
-                    fillcolor="rgba(99, 102, 241, 0.18)",
+                    fillcolor="rgba(99, 102, 241, 0.14)",
                     line=dict(color="#818CF8", width=3, shape="spline"),
                     marker=dict(
                         size=10, color="#6366F1", line=dict(color="#FFFFFF", width=2)
@@ -860,28 +877,14 @@ with tab_graficos:
                 )
             )
 
-            fig_fechas.add_trace(
-                go.Bar(
-                    x=resumen_fechas["Fecha_Etiqueta"],
-                    y=resumen_fechas["Ventas"],
-                    name="Ventas del día",
-                    text=resumen_fechas["Ventas"].astype(str),
-                    textposition="inside",
-                    insidetextanchor="middle",
-                    textfont=dict(color="#FFFFFF", size=11),
-                    marker=dict(color="#10B981", cornerradius=6),
-                    width=0.26 if len(resumen_fechas) == 1 else 0.4,
-                    hovertemplate="<b>%{x}</b><br>Ventas del día: %{y}<extra></extra>",
-                )
-            )
-
-            max_f = max(int(resumen_fechas["Acumulado"].max()) + 1, 2)
+            max_f = max(int(resumen_fechas["Acumulado"].max()) + 2, 3)
             fig_fechas.update_layout(
-                height=370,
-                margin=dict(l=6, r=10, t=34, b=8),
+                height=395,
+                margin=dict(l=8, r=12, t=38, b=10),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
-                barmode="overlay",
+                barmode="group",
+                bargap=0.35,
                 legend=dict(
                     orientation="h",
                     yanchor="bottom",
@@ -891,7 +894,7 @@ with tab_graficos:
                 ),
                 yaxis=dict(
                     range=[0, max_f],
-                    dtick=1 if max_f <= 10 else None,
+                    dtick=1 if max_f <= 12 else None,
                     gridcolor="rgba(148, 163, 184, 0.16)",
                     zeroline=False,
                 ),
@@ -910,20 +913,31 @@ with tab_graficos:
             st.info("No hay fechas válidas para graficar en este rango.")
         st.markdown("</div>", unsafe_allow_html=True)
 
-    st.markdown(
-        '<div class="section-card">'
-        '<div class="section-title">Ventas por Grado y Letra</div>'
-        '<div class="section-sub">Ranking de unidades por combinación académica</div>',
-        unsafe_allow_html=True,
-    )
-    if not resumen_grado_letra.empty:
-        gl1, gl2 = st.columns([1.35, 1])
-        with gl1:
+    # Fila inferior: Ranking Grado-Letra + Mapa de calor Libro x Grado
+    b1, b2 = st.columns([1.2, 1])
+
+    with b1:
+        st.markdown(
+            '<div class="section-card">'
+            '<div class="section-title">Ventas por Grado y Letra</div>'
+            '<div class="section-sub">Ranking de unidades por combinación académica</div>',
+            unsafe_allow_html=True,
+        )
+        if not resumen_grado_letra.empty:
             orden_gl = resumen_grado_letra.sort_values("Ventas", ascending=True)
-            colores_gl = [
-                "#64748B" if g == "SIN ESPECIFICAR" else "#6366F1"
-                for g in orden_gl["Grupo"]
-            ]
+            max_gl_val = max(int(orden_gl["Ventas"].max()), 1)
+
+            # Gradiente sutil de intensidad según volumen
+            colores_gl = []
+            for g, v in zip(orden_gl["Grupo"], orden_gl["Ventas"]):
+                if g == "SIN ESPECIFICAR":
+                    colores_gl.append("#64748B")
+                else:
+                    ratio = v / max_gl_val
+                    colores_gl.append(
+                        "#4F46E5" if ratio < 0.5 else ("#6366F1" if ratio < 0.85 else "#818CF8")
+                    )
+
             fig_gl = go.Figure(
                 go.Bar(
                     x=orden_gl["Ventas"],
@@ -939,10 +953,10 @@ with tab_graficos:
                 )
             )
             max_gl = max(int(orden_gl["Ventas"].max()) + 1, 2)
-            altura_gl = max(210, min(len(orden_gl) * 38 + 60, 460))
+            altura_gl = max(220, min(len(orden_gl) * 38 + 60, 440))
             fig_gl.update_layout(
                 height=altura_gl,
-                margin=dict(l=6, r=76, t=10, b=8),
+                margin=dict(l=8, r=78, t=10, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
                 xaxis=dict(
@@ -959,15 +973,63 @@ with tab_graficos:
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
-        with gl2:
             st.dataframe(
                 resumen_grado_letra[["Grado", "Letra", "Ventas", "Porcentaje (%)"]],
                 use_container_width=True,
                 hide_index=True,
             )
-    else:
-        st.info("No hay datos de Grado y Letra para mostrar con los filtros actuales.")
-    st.markdown("</div>", unsafe_allow_html=True)
+        else:
+            st.info("No hay datos de Grado y Letra para mostrar con los filtros actuales.")
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with b2:
+        st.markdown(
+            '<div class="section-card">'
+            '<div class="section-title">Matriz Libro × Grado</div>'
+            '<div class="section-sub">Concentración de títulos por grado escolar</div>',
+            unsafe_allow_html=True,
+        )
+        if not df_gl.empty:
+            matriz = pd.crosstab(df_gl["Grado"], df_gl["Libro"])
+            grados_ordenados = [
+                g for g in ordenar_opciones(set(matriz.index)) if g in matriz.index
+            ]
+            matriz = matriz.reindex(index=grados_ordenados)
+
+            fig_heat = go.Figure(
+                go.Heatmap(
+                    z=matriz.values,
+                    x=list(matriz.columns),
+                    y=list(matriz.index),
+                    text=matriz.values,
+                    texttemplate="%{text}",
+                    textfont=dict(size=13, color="#FFFFFF"),
+                    colorscale=[
+                        [0.0, "rgba(30, 41, 59, 0.55)"],
+                        [0.45, "#4338CA"],
+                        [1.0, "#10B981"],
+                    ],
+                    showscale=False,
+                    hovertemplate="Grado: <b>%{y}</b><br>Libro: <b>%{x}</b><br>Unidades: <b>%{z}</b><extra></extra>",
+                )
+            )
+            altura_heat = max(240, min(len(matriz.index) * 44 + 75, 450))
+            fig_heat.update_layout(
+                height=altura_heat,
+                margin=dict(l=8, r=8, t=12, b=10),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                xaxis=dict(side="top", tickfont=dict(size=12)),
+                yaxis=dict(autorange="reversed", tickfont=dict(size=12)),
+            )
+            st.plotly_chart(
+                fig_heat,
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
+        else:
+            st.info("No hay datos suficientes para armar la matriz.")
+        st.markdown("</div>", unsafe_allow_html=True)
 
 with tab_datos:
     st.markdown(
