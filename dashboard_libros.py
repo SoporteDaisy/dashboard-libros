@@ -1,4 +1,5 @@
 from datetime import datetime
+import hashlib
 import hmac
 from io import BytesIO
 import re
@@ -442,6 +443,27 @@ def aplicar_privacidad_por_rol(
     return df_seguro, cols_protegidas
 
 
+def construir_clave_duplicado(
+    fila: pd.Series, cols_identidad: list[str], libros: list[str]
+) -> str:
+    """Genera una huella corta para detectar posibles reenvíos del formulario."""
+    partes_id = [
+        str(fila.get(c, "")).strip().lower()
+        for c in cols_identidad
+        if pd.notna(fila.get(c, ""))
+    ]
+    base = "|".join(
+        [
+            ",".join(partes_id),
+            "|".join(sorted(libros)),
+            str(fila.get("_grado", "")),
+            str(fila.get("_letra", "")),
+            str(fila.get("_fecha", "")),
+        ]
+    )
+    return hashlib.sha1(base.encode("utf-8")).hexdigest()[:12]
+
+
 def render_barras_progreso(
     df_items: pd.DataFrame,
     col_nombre: str,
@@ -483,7 +505,7 @@ def render_barras_progreso(
         )
 
 
-@st.cache_data(ttl=60, show_spinner="Sincronizando con Google Sheets...")
+@st.cache_data(ttl=180, show_spinner="Sincronizando con Google Sheets...")
 def cargar_datos():
     df = pd.read_csv(URL_CSV, dtype=str)
     df.columns = [str(c).strip() for c in df.columns]
@@ -533,6 +555,8 @@ def generar_excel(
             writer, index=False, sheet_name="Resumen_Grado_Letra"
         )
 
+        # Ajuste rápido de anchos usando muestra acotada para mantener agilidad con 3,000+ filas
+        muestra_max = 120 if len(tabla_limpia) > 1500 else 200
         for nombre_hoja, frame in [
             ("Detalle", tabla_limpia),
             ("Resumen_Libros", resumen_libros),
@@ -545,7 +569,7 @@ def generar_excel(
                     [len(str(col))]
                     + [
                         len(str(v))
-                        for v in frame[col].head(200).tolist()
+                        for v in frame[col].head(muestra_max).tolist()
                         if pd.notna(v)
                     ]
                 )
@@ -693,6 +717,28 @@ if busqueda:
     tabla_limpia = tabla_limpia[coincide_texto].copy()
     tabla_visible = tabla_visible[coincide_texto].copy()
 
+# --- Detección de posibles duplicados (sin tocar Google Sheets) ---
+posibles_duplicados = 0
+duplicados_mask = pd.Series([False] * len(tabla_limpia), index=tabla_limpia.index)
+if not tabla_limpia.empty:
+    cols_id = [
+        c
+        for c in tabla_limpia.columns
+        if any(
+            k in c.lower()
+            for k in ("correo", "email", "recibo", "factura", "folio", "nombre", "cliente")
+        )
+    ]
+    claves = [
+        construir_clave_duplicado(
+            df_filtrado.loc[idx], cols_id, df_filtrado.loc[idx, "_libros_lista"]
+        )
+        for idx in df_filtrado.index
+    ]
+    conteo_claves = pd.Series(claves).value_counts()
+    duplicados_mask = pd.Series(claves, index=tabla_limpia.index).map(conteo_claves).fillna(0) > 1
+    posibles_duplicados = int(duplicados_mask.sum())
+
 # --- Encabezado ---
 st.markdown(
     f"""
@@ -704,10 +750,17 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+if es_admin and posibles_duplicados > 0:
+    st.warning(
+        f"⚠️ Se detectaron **{posibles_duplicados}** filas con coincidencia probable de reenvío "
+        "(mismo libro, grado/letra, fecha y datos de referencia). Revisa la pestaña **Registros y Exportación**."
+    )
+
 # --- KPIs ---
-serie_libros_individuales = pd.Series(
-    [lib for lista in df_filtrado["_libros_lista"] for lib in lista],
-    dtype="str",
+serie_libros_individuales = (
+    df_filtrado["_libros_lista"].explode().dropna().astype(str)
+    if not df_filtrado.empty
+    else pd.Series([], dtype="str")
 )
 
 total_unidades_libros = len(serie_libros_individuales)
@@ -754,7 +807,7 @@ with k4:
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-# --- Resúmenes ---
+# --- Resúmenes vectorizados ---
 resumen_libros = (
     serie_libros_individuales.value_counts()
     .rename_axis("Libro")
@@ -786,19 +839,12 @@ else:
         columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta", "Porcentaje (%)"]
     )
 
-filas_gl = []
-for _, fila in df_filtrado.iterrows():
-    for lib in fila["_libros_lista"]:
-        filas_gl.append(
-            {
-                "Grado": fila["_grado"],
-                "Letra": fila["_letra"],
-                "Libro": lib,
-            }
-        )
-
-if filas_gl:
-    df_gl = pd.DataFrame(filas_gl)
+if not df_filtrado.empty and total_unidades_libros > 0:
+    df_gl = (
+        df_filtrado[["_grado", "_letra", "_libros_lista"]]
+        .explode("_libros_lista")
+        .rename(columns={"_grado": "Grado", "_letra": "Letra", "_libros_lista": "Libro"})
+    )
     resumen_grado_letra = (
         df_gl.groupby(["Grado", "Letra"], as_index=False)
         .size()
@@ -1066,7 +1112,15 @@ with tab_datos:
             f"🛡️ Privacidad activa: nombres de cliente visibles; columnas enmascaradas ({', '.join(cols_enmascaradas)})."
         )
 
-    st.dataframe(tabla_visible, use_container_width=True, hide_index=True)
+    solo_dup = False
+    if es_admin and posibles_duplicados > 0:
+        solo_dup = st.checkbox(
+            f"Mostrar solo posibles duplicados ({posibles_duplicados})",
+            value=False,
+        )
+
+    tabla_mostrar = tabla_visible[duplicados_mask] if solo_dup else tabla_visible
+    st.dataframe(tabla_mostrar, use_container_width=True, hide_index=True)
 
     if es_admin:
         if not tabla_limpia.empty:
