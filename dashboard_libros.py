@@ -230,7 +230,7 @@ st.markdown(
             background: var(--secondary-background-color);
             border: 1px solid rgba(148, 163, 184, 0.22);
             border-radius: 16px;
-            padding: 1.15rem 1.35rem 0.9rem 1.35rem;
+            padding: 1.15rem 1.35rem 0.95rem 1.35rem;
             box-shadow: 0 6px 20px -14px rgba(15, 23, 42, 0.35);
             margin-bottom: 1rem;
         }
@@ -244,6 +244,44 @@ st.markdown(
             font-size: 0.8rem;
             opacity: 0.72;
             margin-bottom: 0.75rem;
+        }
+        .book-row {
+            margin-bottom: 0.75rem;
+        }
+        .book-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.86rem;
+            margin-bottom: 0.28rem;
+        }
+        .book-name {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-weight: 700;
+        }
+        .book-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 999px;
+            display: inline-block;
+        }
+        .book-stats {
+            opacity: 0.88;
+            font-variant-numeric: tabular-nums;
+        }
+        .book-track {
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.2);
+            overflow: hidden;
+        }
+        .book-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.35s ease;
         }
     </style>
     """,
@@ -316,7 +354,6 @@ def ordenar_opciones(valores: set[str]) -> list[str]:
 
 def es_columna_sensible(nombre_col: str) -> bool:
     col_lower = nombre_col.strip().lower()
-    # Respetar explícitamente columnas de nombre de cliente para el perfil lector
     if any(k in col_lower for k in ("nombre", "cliente")):
         return False
     return any(kw in col_lower for kw in COLUMNAS_SENSIBLES_KEYWORDS)
@@ -355,10 +392,6 @@ def enmascarar_valor(valor, nombre_col: str) -> str:
 def aplicar_privacidad_por_rol(
     df_tabla: pd.DataFrame, admin: bool
 ) -> tuple[pd.DataFrame, list[str]]:
-    """
-    Si es admin devuelve la tabla intacta.
-    Si es lector enmascara datos sensibles, conservando nombres de clientes visibles.
-    """
     if admin:
         return df_tabla.copy(), []
 
@@ -457,7 +490,7 @@ except Exception as e:
 
 df = st.session_state["ultimo_df"].copy()
 
-# --- Barra lateral (Sesión, Perfil y Filtros) ---
+# --- Barra lateral ---
 etiqueta_perfil = "🛡️ Administrador" if es_admin else "👁️ Lector"
 st.sidebar.markdown(
     f"👤 Sesión: **{st.session_state.get('usuario_actual', '')}**  \n"
@@ -570,7 +603,6 @@ df_filtrado = df[mascara].copy()
 cols_internas = ["_libros_lista", "_fecha", "_grado", "_letra"]
 tabla_limpia = df_filtrado.drop(columns=cols_internas, errors="ignore")
 
-# Aplicar privacidad antes de la búsqueda rápida (nombres de cliente visibles para lector)
 tabla_visible, cols_enmascaradas = aplicar_privacidad_por_rol(tabla_limpia, es_admin)
 
 if busqueda:
@@ -593,7 +625,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# --- Conteo individual por libro ---
+# --- KPIs ---
 serie_libros_individuales = pd.Series(
     [lib for lista in df_filtrado["_libros_lista"] for lib in lista],
     dtype="str",
@@ -721,58 +753,80 @@ with tab_graficos:
         st.markdown(
             '<div class="section-card">'
             '<div class="section-title">Ventas por Libro</div>'
-            '<div class="section-sub">Distribución individual de unidades filtradas</div>',
+            '<div class="section-sub">Participación visual y desglose por título</div>',
             unsafe_allow_html=True,
         )
         if not resumen_libros.empty:
-            orden_libros = resumen_libros.sort_values("Ventas", ascending=True)
             color_map = {
                 "HISTORY": "#10B981",
                 "BIOLOGY": "#F59E0B",
                 "SIN ESPECIFICAR": "#64748B",
             }
-            colores_barras = [
-                color_map.get(lib, "#6366F1") for lib in orden_libros["Libro"]
+            colores_donut = [
+                color_map.get(lib, "#6366F1") for lib in resumen_libros["Libro"]
             ]
 
-            fig_libros = go.Figure(
-                go.Bar(
-                    x=orden_libros["Ventas"],
-                    y=orden_libros["Libro"],
-                    orientation="h",
-                    text=orden_libros["Etiqueta"],
-                    textposition="outside",
-                    cliponaxis=False,
-                    marker=dict(color=colores_barras, cornerradius=8),
-                    hovertemplate="<b>%{y}</b><br>Unidades: %{x}<extra></extra>",
+            fig_donut = go.Figure(
+                go.Pie(
+                    labels=resumen_libros["Libro"],
+                    values=resumen_libros["Ventas"],
+                    hole=0.64,
+                    sort=False,
+                    textinfo="percent",
+                    textposition="inside",
+                    textfont=dict(color="#FFFFFF", size=12),
+                    marker=dict(
+                        colors=colores_donut,
+                        line=dict(color="rgba(15, 23, 42, 0.35)", width=2),
+                    ),
+                    hovertemplate="<b>%{label}</b><br>Unidades: %{value} (%{percent})<extra></extra>",
                 )
             )
-            max_x = max(int(orden_libros["Ventas"].max()) + 1, 2)
-            fig_libros.update_layout(
-                height=245,
-                margin=dict(l=6, r=76, t=10, b=8),
+            fig_donut.add_annotation(
+                text=f"<b>{total_unidades_libros}</b><br><span style='font-size:11px;color:#94A3B8'>libros</span>",
+                x=0.5,
+                y=0.5,
+                showarrow=False,
+                font=dict(size=22, color="#F8FAFC"),
+            )
+            fig_donut.update_layout(
+                height=230,
+                margin=dict(l=8, r=8, t=8, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(color="#94A3B8"),
-                xaxis=dict(
-                    range=[0, max_x],
-                    dtick=1 if max_x <= 10 else None,
-                    gridcolor="rgba(148, 163, 184, 0.16)",
-                    zeroline=False,
-                    title="",
-                ),
-                yaxis=dict(title="", tickfont=dict(size=12, color="#E2E8F0")),
+                showlegend=False,
             )
             st.plotly_chart(
-                fig_libros,
+                fig_donut,
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
-            st.dataframe(
-                resumen_libros[["Libro", "Ventas", "Porcentaje (%)"]],
-                use_container_width=True,
-                hide_index=True,
-            )
+
+            # Barras de progreso modernas en lugar de tabla plana
+            max_ventas_lib = max(int(resumen_libros["Ventas"].max()), 1)
+            for _, row in resumen_libros.iterrows():
+                lib = row["Libro"]
+                ventas = int(row["Ventas"])
+                pct = float(row["Porcentaje (%)"])
+                ancho_barra = max(pct, 4.0) if ventas > 0 else 0.0
+                color = color_map.get(lib, "#6366F1")
+                st.markdown(
+                    f"""
+                    <div class="book-row">
+                        <div class="book-meta">
+                            <span class="book-name">
+                                <span class="book-dot" style="background:{color};"></span>
+                                {lib}
+                            </span>
+                            <span class="book-stats"><b>{ventas}</b> · {pct:.1f}%</span>
+                        </div>
+                        <div class="book-track">
+                            <div class="book-fill" style="width:{ancho_barra:.1f}%; background:{color};"></div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
         else:
             st.info("No hay datos para mostrar con los filtros actuales.")
         st.markdown("</div>", unsafe_allow_html=True)
