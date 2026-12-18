@@ -13,10 +13,8 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Palabras clave en nombres de columna que contienen datos personales del cliente
+# Columnas sensibles a enmascarar para 'lector' (se excluye nombre/cliente a propósito)
 COLUMNAS_SENSIBLES_KEYWORDS = (
-    "nombre",
-    "cliente",
     "correo",
     "email",
     "mail",
@@ -69,9 +67,10 @@ def verificar_acceso() -> bool:
                 background: linear-gradient(120deg, #1E1B4B 0%, #312E81 55%, #4338CA 100%);
                 color: #FFFFFF;
                 padding: 1.5rem;
-                border-radius: 14px;
+                border-radius: 16px;
                 text-align: center;
                 margin-bottom: 1.25rem;
+                box-shadow: 0 12px 28px -12px rgba(30, 27, 75, 0.5);
             }
             .login-header h2 {
                 color: #FFFFFF !important;
@@ -161,67 +160,90 @@ st.markdown(
     """
     <style>
         .block-container {
-            padding-top: 1.5rem;
+            padding-top: 1.4rem;
             padding-bottom: 2.5rem;
-            max-width: 1360px;
+            max-width: 1380px;
         }
         .hero-box {
-            background: linear-gradient(120deg, #1E1B4B 0%, #312E81 55%, #4338CA 100%);
+            background: linear-gradient(125deg, #0F172A 0%, #312E81 52%, #4F46E5 100%);
             color: #FFFFFF;
-            padding: 1.4rem 1.75rem;
-            border-radius: 14px;
+            padding: 1.5rem 1.85rem;
+            border-radius: 18px;
             margin-bottom: 1.25rem;
-            box-shadow: 0 10px 25px -12px rgba(30, 27, 75, 0.45);
+            box-shadow: 0 14px 30px -16px rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.12);
         }
         .hero-box h1 {
             color: #FFFFFF !important;
-            font-size: 1.75rem !important;
+            font-size: 1.8rem !important;
             font-weight: 700 !important;
-            margin: 0 0 0.25rem 0 !important;
+            margin: 0 0 0.3rem 0 !important;
             padding: 0 !important;
+            letter-spacing: -0.02em;
         }
         .hero-box p {
             color: #E0E7FF;
             margin: 0;
-            font-size: 0.95rem;
+            font-size: 0.94rem;
         }
         .kpi-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 1rem 1.2rem;
-            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-            border-top: 4px solid #4F46E5;
+            background: var(--secondary-background-color);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 16px;
+            padding: 1.05rem 1.25rem;
+            box-shadow: 0 6px 18px -12px rgba(15, 23, 42, 0.35);
+            position: relative;
+            overflow: hidden;
         }
-        .kpi-card.emerald { border-top-color: #059669; }
-        .kpi-card.amber { border-top-color: #D97706; }
-        .kpi-card.slate { border-top-color: #64748B; }
+        .kpi-card::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: #6366F1;
+        }
+        .kpi-card.emerald::before { background: #10B981; }
+        .kpi-card.amber::before { background: #F59E0B; }
+        .kpi-card.slate::before { background: #64748B; }
         .kpi-label {
-            font-size: 0.78rem;
-            font-weight: 600;
+            font-size: 0.74rem;
+            font-weight: 700;
             text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: #64748B;
+            letter-spacing: 0.06em;
+            opacity: 0.72;
             margin-bottom: 0.35rem;
         }
         .kpi-value {
-            font-size: 1.65rem;
-            font-weight: 700;
-            color: #0F172A;
-            line-height: 1.15;
+            font-size: 1.75rem;
+            font-weight: 800;
+            line-height: 1.1;
+            letter-spacing: -0.02em;
         }
         .kpi-sub {
             font-size: 0.82rem;
-            color: #475569;
-            margin-top: 0.25rem;
+            opacity: 0.78;
+            margin-top: 0.3rem;
         }
         .section-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 1.1rem 1.35rem 0.8rem 1.35rem;
-            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+            background: var(--secondary-background-color);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 16px;
+            padding: 1.15rem 1.35rem 0.9rem 1.35rem;
+            box-shadow: 0 6px 20px -14px rgba(15, 23, 42, 0.35);
             margin-bottom: 1rem;
+        }
+        .section-title {
+            font-size: 1rem;
+            font-weight: 700;
+            margin-bottom: 0.15rem;
+            letter-spacing: -0.01em;
+        }
+        .section-sub {
+            font-size: 0.8rem;
+            opacity: 0.72;
+            margin-bottom: 0.75rem;
         }
     </style>
     """,
@@ -294,11 +316,14 @@ def ordenar_opciones(valores: set[str]) -> list[str]:
 
 def es_columna_sensible(nombre_col: str) -> bool:
     col_lower = nombre_col.strip().lower()
+    # Respetar explícitamente columnas de nombre de cliente para el perfil lector
+    if any(k in col_lower for k in ("nombre", "cliente")):
+        return False
     return any(kw in col_lower for kw in COLUMNAS_SENSIBLES_KEYWORDS)
 
 
 def enmascarar_valor(valor, nombre_col: str) -> str:
-    """Enmascara datos personales manteniendo referencia parcial no identificable."""
+    """Enmascara datos sensibles manteniendo referencia parcial no identificable."""
     if pd.isna(valor):
         return ""
     texto = str(valor).strip()
@@ -307,7 +332,6 @@ def enmascarar_valor(valor, nombre_col: str) -> str:
 
     col_lower = nombre_col.strip().lower()
 
-    # Correo electrónico: j***@gmail.com
     if "@" in texto or any(k in col_lower for k in ("correo", "email", "mail")):
         if "@" in texto:
             usuario_mail, dominio = texto.split("@", 1)
@@ -315,7 +339,6 @@ def enmascarar_valor(valor, nombre_col: str) -> str:
             return f"{prefijo}***@{dominio}"
         return f"{texto[:2]}***"
 
-    # Teléfono / documento numérico: ****1234
     solo_digitos = re.sub(r"\D", "", texto)
     if any(
         k in col_lower
@@ -325,7 +348,6 @@ def enmascarar_valor(valor, nombre_col: str) -> str:
             return f"****{solo_digitos[-4:]}"
         return "****"
 
-    # Nombres / direcciones: inicial de cada palabra + ***
     palabras = texto.split()
     return " ".join(f"{p[0]}***" if len(p) > 1 else "*" for p in palabras)
 
@@ -335,7 +357,7 @@ def aplicar_privacidad_por_rol(
 ) -> tuple[pd.DataFrame, list[str]]:
     """
     Si es admin devuelve la tabla intacta.
-    Si es lector enmascara las columnas con datos personales.
+    Si es lector enmascara datos sensibles, conservando nombres de clientes visibles.
     """
     if admin:
         return df_tabla.copy(), []
@@ -361,16 +383,14 @@ def cargar_datos():
         df["_libros_lista"] = [["SIN ESPECIFICAR"]] * len(df)
 
     col_grado = buscar_columna(df, "GRADO")
-    if col_grado:
-        df["_grado"] = df[col_grado].apply(normalizar_campo_texto)
-    else:
-        df["_grado"] = "SIN ESPECIFICAR"
+    df["_grado"] = (
+        df[col_grado].apply(normalizar_campo_texto) if col_grado else "SIN ESPECIFICAR"
+    )
 
     col_letra = buscar_columna(df, "LETRA")
-    if col_letra:
-        df["_letra"] = df[col_letra].apply(normalizar_campo_texto)
-    else:
-        df["_letra"] = "SIN ESPECIFICAR"
+    df["_letra"] = (
+        df[col_letra].apply(normalizar_campo_texto) if col_letra else "SIN ESPECIFICAR"
+    )
 
     fechas_compra = (
         df["Fecha De Compra"].apply(parsear_fecha)
@@ -518,7 +538,7 @@ if usar_fechas:
         fecha_ini = fecha_fin = rango[0]
 
 placeholder_busqueda = (
-    "Nombre, correo, teléfono..." if es_admin else "Libro, grado, letra, fecha..."
+    "Nombre, correo, teléfono..." if es_admin else "Nombre, libro, grado, letra..."
 )
 busqueda = (
     st.sidebar.text_input(
@@ -550,7 +570,7 @@ df_filtrado = df[mascara].copy()
 cols_internas = ["_libros_lista", "_fecha", "_grado", "_letra"]
 tabla_limpia = df_filtrado.drop(columns=cols_internas, errors="ignore")
 
-# Aplicar privacidad antes de la búsqueda rápida para evitar fugas por búsqueda en lector
+# Aplicar privacidad antes de la búsqueda rápida (nombres de cliente visibles para lector)
 tabla_visible, cols_enmascaradas = aplicar_privacidad_por_rol(tabla_limpia, es_admin)
 
 if busqueda:
@@ -589,14 +609,14 @@ cant_otros = int(
 )
 
 pct_h = (
-    f"{cant_history / total_unidades_libros * 100:.1f}% de unidades"
+    f"{cant_history / total_unidades_libros * 100:.1f}% del total"
     if total_unidades_libros > 0
-    else "0.0% de unidades"
+    else "0.0% del total"
 )
 pct_b = (
-    f"{cant_biology / total_unidades_libros * 100:.1f}% de unidades"
+    f"{cant_biology / total_unidades_libros * 100:.1f}% del total"
     if total_unidades_libros > 0
-    else "0.0% de unidades"
+    else "0.0% del total"
 )
 
 k1, k2, k3, k4 = st.columns(4)
@@ -652,7 +672,6 @@ else:
         columns=["Fecha", "Ventas", "Acumulado", "Fecha_Etiqueta"]
     )
 
-# Resumen por Grado y Letra (contando libros individuales)
 filas_gl = []
 for _, fila in df_filtrado.iterrows():
     for lib in fila["_libros_lista"]:
@@ -673,7 +692,7 @@ if filas_gl:
     )
     resumen_grado_letra["Grupo"] = resumen_grado_letra.apply(
         lambda r: (
-            f"{r['Grado']} - {r['Letra']}"
+            f"{r['Grado']} · {r['Letra']}"
             if r["Grado"] != "SIN ESPECIFICAR" or r["Letra"] != "SIN ESPECIFICAR"
             else "SIN ESPECIFICAR"
         ),
@@ -699,17 +718,21 @@ with tab_graficos:
     g1, g2 = st.columns([1.05, 1.25])
 
     with g1:
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.markdown("**Ventas por Libro**")
+        st.markdown(
+            '<div class="section-card">'
+            '<div class="section-title">Ventas por Libro</div>'
+            '<div class="section-sub">Distribución individual de unidades filtradas</div>',
+            unsafe_allow_html=True,
+        )
         if not resumen_libros.empty:
             orden_libros = resumen_libros.sort_values("Ventas", ascending=True)
             color_map = {
-                "HISTORY": "#059669",
-                "BIOLOGY": "#D97706",
+                "HISTORY": "#10B981",
+                "BIOLOGY": "#F59E0B",
                 "SIN ESPECIFICAR": "#64748B",
             }
             colores_barras = [
-                color_map.get(lib, "#4F46E5") for lib in orden_libros["Libro"]
+                color_map.get(lib, "#6366F1") for lib in orden_libros["Libro"]
             ]
 
             fig_libros = go.Figure(
@@ -720,23 +743,25 @@ with tab_graficos:
                     text=orden_libros["Etiqueta"],
                     textposition="outside",
                     cliponaxis=False,
-                    marker=dict(color=colores_barras, cornerradius=6),
+                    marker=dict(color=colores_barras, cornerradius=8),
+                    hovertemplate="<b>%{y}</b><br>Unidades: %{x}<extra></extra>",
                 )
             )
             max_x = max(int(orden_libros["Ventas"].max()) + 1, 2)
             fig_libros.update_layout(
-                height=250,
-                margin=dict(l=10, r=75, t=14, b=10),
+                height=245,
+                margin=dict(l=6, r=76, t=10, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(color="#94A3B8"),
                 xaxis=dict(
                     range=[0, max_x],
                     dtick=1 if max_x <= 10 else None,
-                    gridcolor="#E2E8F0",
+                    gridcolor="rgba(148, 163, 184, 0.16)",
                     zeroline=False,
                     title="",
                 ),
-                yaxis=dict(title="", tickfont=dict(size=12, color="#0F172A")),
+                yaxis=dict(title="", tickfont=dict(size=12, color="#E2E8F0")),
             )
             st.plotly_chart(
                 fig_libros,
@@ -753,8 +778,12 @@ with tab_graficos:
         st.markdown("</div>", unsafe_allow_html=True)
 
     with g2:
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.markdown("**Evolución Diaria y Acumulada**")
+        st.markdown(
+            '<div class="section-card">'
+            '<div class="section-title">Evolución Diaria y Acumulada</div>'
+            '<div class="section-sub">Ritmo diario de ventas frente al acumulado</div>',
+            unsafe_allow_html=True,
+        )
         if not resumen_fechas.empty:
             fig_fechas = go.Figure()
 
@@ -766,12 +795,14 @@ with tab_graficos:
                     mode="lines+markers+text",
                     text=resumen_fechas["Acumulado"].astype(str),
                     textposition="top center",
+                    textfont=dict(color="#C7D2FE", size=12),
                     fill="tozeroy",
-                    fillcolor="rgba(79, 70, 229, 0.12)",
-                    line=dict(color="#4F46E5", width=3, shape="spline"),
+                    fillcolor="rgba(99, 102, 241, 0.18)",
+                    line=dict(color="#818CF8", width=3, shape="spline"),
                     marker=dict(
-                        size=10, color="#4F46E5", line=dict(color="#FFFFFF", width=2)
+                        size=10, color="#6366F1", line=dict(color="#FFFFFF", width=2)
                     ),
+                    hovertemplate="<b>%{x}</b><br>Acumulado: %{y}<extra></extra>",
                 )
             )
 
@@ -784,15 +815,16 @@ with tab_graficos:
                     textposition="inside",
                     insidetextanchor="middle",
                     textfont=dict(color="#FFFFFF", size=11),
-                    marker=dict(color="#059669", cornerradius=5),
-                    width=0.28 if len(resumen_fechas) == 1 else 0.42,
+                    marker=dict(color="#10B981", cornerradius=6),
+                    width=0.26 if len(resumen_fechas) == 1 else 0.4,
+                    hovertemplate="<b>%{x}</b><br>Ventas del día: %{y}<extra></extra>",
                 )
             )
 
             max_f = max(int(resumen_fechas["Acumulado"].max()) + 1, 2)
             fig_fechas.update_layout(
-                height=365,
-                margin=dict(l=10, r=10, t=32, b=10),
+                height=370,
+                margin=dict(l=6, r=10, t=34, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
                 barmode="overlay",
@@ -806,13 +838,13 @@ with tab_graficos:
                 yaxis=dict(
                     range=[0, max_f],
                     dtick=1 if max_f <= 10 else None,
-                    gridcolor="#E2E8F0",
+                    gridcolor="rgba(148, 163, 184, 0.16)",
                     zeroline=False,
                 ),
                 xaxis=dict(
                     title="",
                     type="category",
-                    tickfont=dict(size=12, color="#0F172A"),
+                    tickfont=dict(size=12),
                 ),
             )
             st.plotly_chart(
@@ -824,15 +856,18 @@ with tab_graficos:
             st.info("No hay fechas válidas para graficar en este rango.")
         st.markdown("</div>", unsafe_allow_html=True)
 
-    # Bloque inferior: Distribución por Grado y Letra
-    st.markdown('<div class="section-card">', unsafe_allow_html=True)
-    st.markdown("**Ventas por Grado y Letra**")
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Ventas por Grado y Letra</div>'
+        '<div class="section-sub">Ranking de unidades por combinación académica</div>',
+        unsafe_allow_html=True,
+    )
     if not resumen_grado_letra.empty:
         gl1, gl2 = st.columns([1.35, 1])
         with gl1:
             orden_gl = resumen_grado_letra.sort_values("Ventas", ascending=True)
             colores_gl = [
-                "#64748B" if g == "SIN ESPECIFICAR" else "#312E81"
+                "#64748B" if g == "SIN ESPECIFICAR" else "#6366F1"
                 for g in orden_gl["Grupo"]
             ]
             fig_gl = go.Figure(
@@ -845,24 +880,25 @@ with tab_graficos:
                     ),
                     textposition="outside",
                     cliponaxis=False,
-                    marker=dict(color=colores_gl, cornerradius=6),
+                    marker=dict(color=colores_gl, cornerradius=8),
+                    hovertemplate="<b>%{y}</b><br>Unidades: %{x}<extra></extra>",
                 )
             )
             max_gl = max(int(orden_gl["Ventas"].max()) + 1, 2)
             altura_gl = max(210, min(len(orden_gl) * 38 + 60, 460))
             fig_gl.update_layout(
                 height=altura_gl,
-                margin=dict(l=10, r=75, t=14, b=10),
+                margin=dict(l=6, r=76, t=10, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
                 xaxis=dict(
                     range=[0, max_gl],
                     dtick=1 if max_gl <= 10 else None,
-                    gridcolor="#E2E8F0",
+                    gridcolor="rgba(148, 163, 184, 0.16)",
                     zeroline=False,
                     title="",
                 ),
-                yaxis=dict(title="", tickfont=dict(size=12, color="#0F172A")),
+                yaxis=dict(title="", tickfont=dict(size=12)),
             )
             st.plotly_chart(
                 fig_gl,
@@ -880,12 +916,16 @@ with tab_graficos:
     st.markdown("</div>", unsafe_allow_html=True)
 
 with tab_datos:
-    st.markdown('<div class="section-card">', unsafe_allow_html=True)
-    st.markdown("**Detalle de registros**")
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Detalle de registros</div>'
+        '<div class="section-sub">Registros filtrados según permisos de tu perfil</div>',
+        unsafe_allow_html=True,
+    )
 
     if not es_admin and cols_enmascaradas:
         st.caption(
-            f"🛡️ Privacidad activa: columnas personales enmascaradas ({', '.join(cols_enmascaradas)})."
+            f"🛡️ Privacidad activa: nombres de cliente visibles; columnas enmascaradas ({', '.join(cols_enmascaradas)})."
         )
 
     st.dataframe(tabla_visible, use_container_width=True, hide_index=True)
@@ -929,6 +969,6 @@ with tab_datos:
             st.caption("No hay registros para exportar con los filtros actuales.")
     else:
         st.info(
-            "🔒 Tu perfil de **Lector** permite consultar los datos con protección de privacidad, pero la descarga de reportes está reservada para **Administrador**."
+            "🔒 Tu perfil de **Lector** permite ver los nombres de clientes y consultar los reportes, pero la descarga de archivos está reservada para **Administrador**."
         )
     st.markdown("</div>", unsafe_allow_html=True)
